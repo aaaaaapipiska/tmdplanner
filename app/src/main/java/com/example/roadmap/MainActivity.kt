@@ -10,6 +10,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,12 +31,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,16 +68,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun RoadmapApp(storage: RoadmapStorage) {
+    var showSplash by remember { mutableStateOf(true) }
     var goals by remember { mutableStateOf(storage.loadGoals()) }
     var selectedGoalId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        delay(1300)
+        showSplash = false
+    }
 
     fun updateGoals(newList: List<Goal>) {
         goals = newList
         storage.saveGoals(newList)
     }
 
-    // Системная кнопка "Назад" возвращает с цепочки на главный экран
-    BackHandler(enabled = selectedGoalId != null) {
+    BackHandler(enabled = !showSplash && selectedGoalId != null) {
         selectedGoalId = null
     }
 
@@ -81,45 +90,77 @@ fun RoadmapApp(storage: RoadmapStorage) {
         modifier = Modifier
             .fillMaxSize()
             .background(TraderColors.BgDark)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         AnimatedContent(
-            targetState = selectedGoalId,
-            transitionSpec = {
-                if (targetState != null) {
-                    (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(280))) togetherWith
-                            (slideOutHorizontally(tween(280)) { -it / 4 } + fadeOut(tween(220)))
-                } else {
-                    (slideInHorizontally(tween(280)) { -it / 3 } + fadeIn(tween(280))) togetherWith
-                            (slideOutHorizontally(tween(280)) { it / 4 } + fadeOut(tween(220)))
-                }
-            },
-            label = "screen_transition"
-        ) { currentGoalId ->
-            val selectedGoal = goals.find { it.id == currentGoalId }
-
-            if (selectedGoal == null) {
-                DashboardScreen(
-                    goals = goals,
-                    onOpenGoal = { selectedGoalId = it.id },
-                    onAddGoal = { title, subtitle ->
-                        updateGoals(goals + Goal(title = title, subtitle = subtitle))
-                    },
-                    onDeleteGoal = { goal ->
-                        updateGoals(goals.filterNot { it.id == goal.id })
-                    }
-                )
+            targetState = showSplash,
+            transitionSpec = { fadeIn(tween(400)) togetherWith fadeOut(tween(400)) },
+            label = "splash_transition"
+        ) { isSplash ->
+            if (isSplash) {
+                SplashScreen()
             } else {
-                ChainScreen(
-                    goal = selectedGoal,
-                    onBack = { selectedGoalId = null },
-                    onUpdateGoal = { updated ->
-                        updateGoals(goals.map { if (it.id == updated.id) updated else it })
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    AnimatedContent(
+                        targetState = selectedGoalId,
+                        transitionSpec = {
+                            if (targetState != null) {
+                                (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(280))) togetherWith
+                                        (slideOutHorizontally(tween(280)) { -it / 4 } + fadeOut(tween(220)))
+                            } else {
+                                (slideInHorizontally(tween(280)) { -it / 3 } + fadeIn(tween(280))) togetherWith
+                                        (slideOutHorizontally(tween(280)) { it / 4 } + fadeOut(tween(220)))
+                            }
+                        },
+                        label = "screen_transition"
+                    ) { currentGoalId ->
+                        val selectedGoal = goals.find { it.id == currentGoalId }
+
+                        if (selectedGoal == null) {
+                            DashboardScreen(
+                                goals = goals,
+                                onOpenGoal = { selectedGoalId = it.id },
+                                onAddGoal = { title, subtitle ->
+                                    updateGoals(goals + Goal(title = title, subtitle = subtitle))
+                                },
+                                onDeleteGoal = { goal ->
+                                    updateGoals(goals.filterNot { it.id == goal.id })
+                                }
+                            )
+                        } else {
+                            ChainScreen(
+                                goal = selectedGoal,
+                                onBack = { selectedGoalId = null },
+                                onUpdateGoal = { updated ->
+                                    updateGoals(goals.map { if (it.id == updated.id) updated else it })
+                                }
+                            )
+                        }
                     }
-                )
+                }
             }
         }
+    }
+}
+
+@Composable
+fun SplashScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF2B2F36)),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.app_logo),
+            contentDescription = "Planner Logo",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(260.dp)
+        )
     }
 }
 
@@ -139,7 +180,6 @@ fun DashboardScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Верхняя панель в стиле терминала
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -152,7 +192,7 @@ fun DashboardScreen(
                 ) {
                     Column {
                         Text(
-                            text = "ROADMAP TERMINAL",
+                            text = "PLANNER TERMINAL",
                             color = TraderColors.GoldAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
@@ -168,7 +208,6 @@ fun DashboardScreen(
                         )
                     }
 
-                    // Индикатор общего прогресса
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -433,7 +472,6 @@ fun ChainScreen(
     var expandedSubId by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Верхняя навигация
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -472,12 +510,10 @@ fun ChainScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 40.dp)
         ) {
-            // ГЛАВНЫЙ УЗЕЛ (Во главе цепочки)
             item(key = "head_node") {
                 HeadGoalNode(goal = goal)
             }
 
-            // ВЕТКА ПОДЦЕЛЕЙ
             itemsIndexed(goal.subGoals, key = { _, sub -> sub.id }) { index, subGoal ->
                 val prevCompleted = if (index == 0) true else goal.subGoals[index - 1].isCompleted
                 val isExpanded = expandedSubId == subGoal.id
@@ -504,7 +540,6 @@ fun ChainScreen(
                 )
             }
 
-            // УЗЕЛ ДОБАВЛЕНИЯ НОВОЙ ПОДЦЕЛИ В КОНЦЕ ЦЕПОЧКИ
             item(key = "add_node") {
                 val lastCompleted = goal.subGoals.lastOrNull()?.isCompleted ?: false
                 AddChainNodeButton(
@@ -641,7 +676,6 @@ fun HeadGoalNode(goal: Goal) {
             TraderProgressBar(progress = goal.progress)
         }
 
-        // Короткий соединитель от Главной цели к началу ветки
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -699,21 +733,18 @@ fun ChainSubGoalNode(
                 val circleCenterY = 28.dp.toPx()
                 val branchEndX = 40.dp.toPx()
 
-                // Верхний отрезок вертикальной линии
                 drawLine(
                     color = topLineColor,
                     start = Offset(lineX, 0f),
                     end = Offset(lineX, circleCenterY),
                     strokeWidth = 2.dp.toPx()
                 )
-                // Нижний отрезок вертикальной линии (идёт дальше вниз)
                 drawLine(
                     color = accentColor,
                     start = Offset(lineX, circleCenterY),
                     end = Offset(lineX, size.height),
                     strokeWidth = 2.dp.toPx()
                 )
-                // Горизонтальное ответвление к карточке
                 drawLine(
                     color = accentColor,
                     start = Offset(lineX, circleCenterY),
@@ -722,7 +753,6 @@ fun ChainSubGoalNode(
                 )
             }
     ) {
-        // Кружок-переключатель прямо на оси цепочки
         Box(
             modifier = Modifier
                 .padding(top = 14.dp)
@@ -753,7 +783,6 @@ fun ChainSubGoalNode(
 
         Spacer(Modifier.width(12.dp))
 
-        // Карточка самой подцели
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -798,7 +827,6 @@ fun ChainSubGoalNode(
                 )
             }
 
-            // Плавное раскрытие подробного плана исполнения
             AnimatedVisibility(
                 visible = isExpanded,
                 enter = expandVertically(tween(220)) + fadeIn(tween(220)),

@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
-        android:label="Roadmap Planner"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:label="Planner"
+        android:icon="@drawable/app_logo"
+        android:roundIcon="@drawable/app_logo">
         <activity
             android:name=".MainActivity"
             android:exported="true">
