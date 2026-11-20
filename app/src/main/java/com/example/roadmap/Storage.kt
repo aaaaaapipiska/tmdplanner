@@ -38,9 +38,7 @@ class RoadmapStorage(private val context: Context) {
 
     fun loadGoals(): List<Goal> {
         if (!file.exists()) {
-            val defaults = defaultStarterGoals()
-            saveGoals(defaults)
-            return defaults
+            return emptyList()
         }
 
         return try {
@@ -76,43 +74,4 @@ class RoadmapStorage(private val context: Context) {
             emptyList()
         }
     }
-
-    private fun defaultStarterGoals(): List<Goal> = listOf(
-        Goal(
-            title = "Обучение OSINT",
-            subtitle = "Поиск по открытым источникам и своя утилита",
-            subGoals = listOf(
-                SubGoal(
-                    title = "Операторы поиска (Google Dorks)",
-                    guide = "1. Разобрать site:, filetype:, intitle:, inurl:\n2. Собрать шпаргалку из 10 рабочих запросов\n3. Потренироваться на открытых доменах"
-                ),
-                SubGoal(
-                    title = "Анализ метаданных и изображений",
-                    guide = "1. Изучить структуру EXIF-тегов\n2. Попробовать ExifTool и обратный поиск по фото\n3. Записать типовые ошибки при проверке файлов"
-                ),
-                SubGoal(
-                    title = "Написать свою утилиту в портфолио",
-                    guide = "Сделать скрипт или веб-инструмент для быстрой проверки никнеймов / доменов и залить на GitHub."
-                )
-            )
-        ),
-        Goal(
-            title = "Освоение P2P",
-            subtitle = "Механика ордеров, спреды и риск-менеджмент",
-            subGoals = listOf(
-                SubGoal(
-                    title = "База: стакан, спред и ликвидность",
-                    guide = "1. Понять разницу мейкер / тейкер\n2. Научиться считать чистый спред с учётом всех комиссий"
-                ),
-                SubGoal(
-                    title = "Безопасность и лимиты",
-                    guide = "Разобрать основные схемы скама (треугольники, фейк-чеки) и правила проверки контрагентов."
-                ),
-                SubGoal(
-                    title = "Калькулятор спреда и журнал сделок",
-                    guide = "Сделать для себя (и портфолио) калькулятор кругов с автоподсчётом PnL."
-                )
-            )
-        )
-    )
 }
