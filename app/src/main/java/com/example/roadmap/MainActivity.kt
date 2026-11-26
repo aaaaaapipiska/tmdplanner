@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+enum class AppTab { PLANNER, MARKS }
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,7 +71,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun RoadmapApp(storage: RoadmapStorage) {
     var showSplash by remember { mutableStateOf(true) }
+    var activeTab by remember { mutableStateOf(AppTab.PLANNER) }
     var goals by remember { mutableStateOf(storage.loadGoals()) }
+    var subjects by remember { mutableStateOf(storage.loadSubjects()) }
     var selectedGoalId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -80,6 +84,11 @@ fun RoadmapApp(storage: RoadmapStorage) {
     fun updateGoals(newList: List<Goal>) {
         goals = newList
         storage.saveGoals(newList)
+    }
+
+    fun updateSubjects(newList: List<SubjectMark>) {
+        subjects = newList
+        storage.saveSubjects(newList)
     }
 
     BackHandler(enabled = !showSplash && selectedGoalId != null) {
@@ -99,49 +108,118 @@ fun RoadmapApp(storage: RoadmapStorage) {
             if (isSplash) {
                 SplashScreen()
             } else {
-                Box(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                         .navigationBarsPadding()
                 ) {
-                    AnimatedContent(
-                        targetState = selectedGoalId,
-                        transitionSpec = {
-                            if (targetState != null) {
-                                (slideInHorizontally(tween(280)) { it / 3 } + fadeIn(tween(280))) togetherWith
-                                        (slideOutHorizontally(tween(280)) { -it / 4 } + fadeOut(tween(220)))
-                            } else {
-                                (slideInHorizontally(tween(280)) { -it / 3 } + fadeIn(tween(280))) togetherWith
-                                        (slideOutHorizontally(tween(280)) { it / 4 } + fadeOut(tween(220)))
-                            }
-                        },
-                        label = "screen_transition"
-                    ) { currentGoalId ->
-                        val selectedGoal = goals.find { it.id == currentGoalId }
+                    if (selectedGoalId == null) {
+                        TopModeSwitcher(
+                            activeTab = activeTab,
+                            onSelectTab = { activeTab = it }
+                        )
+                    }
 
-                        if (selectedGoal == null) {
-                            DashboardScreen(
-                                goals = goals,
-                                onOpenGoal = { selectedGoalId = it.id },
-                                onAddGoal = { title, subtitle ->
-                                    updateGoals(goals + Goal(title = title, subtitle = subtitle))
-                                },
-                                onDeleteGoal = { goal ->
-                                    updateGoals(goals.filterNot { it.id == goal.id })
-                                }
-                            )
-                        } else {
-                            ChainScreen(
-                                goal = selectedGoal,
-                                onBack = { selectedGoalId = null },
-                                onUpdateGoal = { updated ->
-                                    updateGoals(goals.map { if (it.id == updated.id) updated else it })
-                                }
-                            )
+                    Box(modifier = Modifier.weight(1f)) {
+                        AnimatedContent(
+                            targetState = Pair(activeTab, selectedGoalId),
+                            transitionSpec = {
+                                fadeIn(tween(240)) togetherWith fadeOut(tween(200))
+                            },
+                            label = "main_content_transition"
+                        ) { (tab, currentGoalId) ->
+                            val selectedGoal = goals.find { it.id == currentGoalId }
+
+                            if (selectedGoal != null) {
+                                ChainScreen(
+                                    goal = selectedGoal,
+                                    onBack = { selectedGoalId = null },
+                                    onUpdateGoal = { updated ->
+                                        updateGoals(goals.map { if (it.id == updated.id) updated else it })
+                                    }
+                                )
+                            } else if (tab == AppTab.PLANNER) {
+                                DashboardScreen(
+                                    goals = goals,
+                                    onOpenGoal = { selectedGoalId = it.id },
+                                    onAddGoal = { title, subtitle ->
+                                        updateGoals(goals + Goal(title = title, subtitle = subtitle))
+                                    },
+                                    onDeleteGoal = { goal ->
+                                        updateGoals(goals.filterNot { it.id == goal.id })
+                                    }
+                                )
+                            } else {
+                                MarksScreen(
+                                    subjects = subjects,
+                                    onAddSubject = { name, target, grades ->
+                                        updateSubjects(subjects + SubjectMark(name = name, targetScore = target, grades = grades))
+                                    },
+                                    onUpdateSubject = { updated ->
+                                        updateSubjects(subjects.map { if (it.id == updated.id) updated else it })
+                                    },
+                                    onDeleteSubject = { subj ->
+                                        updateSubjects(subjects.filterNot { it.id == subj.id })
+                                    }
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopModeSwitcher(
+    activeTab: AppTab,
+    onSelectTab: (AppTab) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(TraderColors.SurfaceElevated)
+            .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(12.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        listOf(
+            AppTab.PLANNER to "PLANNER",
+            AppTab.MARKS to "MARKS"
+        ).forEach { (tab, label) ->
+            val selected = activeTab == tab
+            val bg by animateColorAsState(
+                targetValue = if (selected) TraderColors.GoldAccent else Color.Transparent,
+                animationSpec = tween(220),
+                label = "tab_bg"
+            )
+            val textColor by animateColorAsState(
+                targetValue = if (selected) Color.Black else TraderColors.TextSecondary,
+                animationSpec = tween(220),
+                label = "tab_text"
+            )
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(bg)
+                    .clickable { onSelectTab(tab) }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = textColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    letterSpacing = 1.2.sp
+                )
             }
         }
     }
@@ -183,7 +261,7 @@ fun DashboardScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
