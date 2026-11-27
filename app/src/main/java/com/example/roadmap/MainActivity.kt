@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -49,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,7 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-enum class AppTab { PLANNER, MARKS }
+enum class AppTab { PLANNER, MARKS, BANK }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,6 +82,7 @@ fun RoadmapApp(storage: RoadmapStorage) {
     var activeTab by remember { mutableStateOf(AppTab.PLANNER) }
     var goals by remember { mutableStateOf(storage.loadGoals()) }
     var subjects by remember { mutableStateOf(storage.loadSubjects()) }
+    var bankBalance by remember { mutableStateOf(storage.loadBankBalance()) }
     var selectedGoalId by remember { mutableStateOf<String?>(null) }
 
     var showBackupDialog by remember { mutableStateOf(false) }
@@ -90,6 +93,13 @@ fun RoadmapApp(storage: RoadmapStorage) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val palette = resolvePalette(settings.theme)
+
+    val totalBankTarget = remember(goals) { goals.sumOf { it.effectivePrice } }
+    val bankFillFraction = if (totalBankTarget > 0L) {
+        (bankBalance.toDouble() / totalBankTarget.toDouble()).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
 
     fun refreshRatesSilently() {
         if (isRefreshingRates) return
@@ -127,6 +137,12 @@ fun RoadmapApp(storage: RoadmapStorage) {
         storage.saveSubjects(newList)
     }
 
+    fun updateBankBalance(newBalance: Long) {
+        val clean = newBalance.coerceAtLeast(0L)
+        bankBalance = clean
+        storage.saveBankBalance(clean)
+    }
+
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
     }
@@ -160,6 +176,8 @@ fun RoadmapApp(storage: RoadmapStorage) {
                             settings = settings,
                             goalsCount = goals.size,
                             subjectsCount = subjects.size,
+                            bankBalance = bankBalance,
+                            bankTarget = totalBankTarget,
                             rates = currencyRates,
                             onSelectTab = { tab ->
                                 activeTab = tab
@@ -193,6 +211,7 @@ fun RoadmapApp(storage: RoadmapStorage) {
                         if (selectedGoalId == null) {
                             TopModeSwitcher(
                                 activeTab = activeTab,
+                                bankFillFraction = bankFillFraction,
                                 onSelectTab = { activeTab = it },
                                 onOpenDrawer = { scope.launch { drawerState.open() } }
                             )
@@ -216,30 +235,50 @@ fun RoadmapApp(storage: RoadmapStorage) {
                                             updateGoals(goals.map { if (it.id == updated.id) updated else it })
                                         }
                                     )
-                                } else if (tab == AppTab.PLANNER) {
-                                    DashboardScreen(
-                                        goals = goals,
-                                        onOpenGoal = { selectedGoalId = it.id },
-                                        onAddGoal = { title, subtitle, deadline ->
-                                            updateGoals(goals + Goal(title = title, subtitle = subtitle, deadline = deadline))
-                                        },
-                                        onDeleteGoal = { goal ->
-                                            updateGoals(goals.filterNot { it.id == goal.id })
-                                        }
-                                    )
-                                } else {
-                                    MarksScreen(
-                                        subjects = subjects,
-                                        onAddSubject = { name, target, grades ->
-                                            updateSubjects(subjects + SubjectMark(name = name, targetScore = target, grades = grades))
-                                        },
-                                        onUpdateSubject = { updated ->
-                                            updateSubjects(subjects.map { if (it.id == updated.id) updated else it })
-                                        },
-                                        onDeleteSubject = { subj ->
-                                            updateSubjects(subjects.filterNot { it.id == subj.id })
-                                        }
-                                    )
+                                } else when (tab) {
+                                    AppTab.PLANNER -> {
+                                        DashboardScreen(
+                                            goals = goals,
+                                            onOpenGoal = { selectedGoalId = it.id },
+                                            onAddGoal = { title, subtitle, deadline, price ->
+                                                updateGoals(
+                                                    goals + Goal(
+                                                        title = title,
+                                                        subtitle = subtitle,
+                                                        deadline = deadline,
+                                                        price = price
+                                                    )
+                                                )
+                                            },
+                                            onDeleteGoal = { goal ->
+                                                updateGoals(goals.filterNot { it.id == goal.id })
+                                            }
+                                        )
+                                    }
+
+                                    AppTab.MARKS -> {
+                                        MarksScreen(
+                                            subjects = subjects,
+                                            onAddSubject = { name, target, grades ->
+                                                updateSubjects(subjects + SubjectMark(name = name, targetScore = target, grades = grades))
+                                            },
+                                            onUpdateSubject = { updated ->
+                                                updateSubjects(subjects.map { if (it.id == updated.id) updated else it })
+                                            },
+                                            onDeleteSubject = { subj ->
+                                                updateSubjects(subjects.filterNot { it.id == subj.id })
+                                            }
+                                        )
+                                    }
+
+                                    AppTab.BANK -> {
+                                        BankScreen(
+                                            goals = goals,
+                                            bankBalance = bankBalance,
+                                            onUpdateBalance = { updateBankBalance(it) },
+                                            onOpenGoal = { selectedGoalId = it.id }
+                                        )
+                                    }
                                 }
                             }
 
@@ -276,13 +315,14 @@ fun RoadmapApp(storage: RoadmapStorage) {
 
             if (showBackupDialog) {
                 BackupDialog(
-                    backupJson = storage.exportAllToJson(goals, subjects, settings),
+                    backupJson = storage.exportAllToJson(goals, subjects, settings, bankBalance),
                     onDismiss = { showBackupDialog = false },
                     onRestore = { rawJson ->
                         val parsed = storage.importAllFromJson(rawJson)
                         if (parsed != null) {
                             updateGoals(parsed.goals)
                             updateSubjects(parsed.subjects)
+                            parsed.bankBalance?.let { updateBankBalance(it) }
                             val updatedSettings = settings.copy(
                                 theme = parsed.theme ?: settings.theme,
                                 splashEnabled = parsed.splashEnabled ?: settings.splashEnabled
@@ -350,7 +390,6 @@ fun CandlesSplashScreen() {
                 val w = size.width
                 val h = size.height
 
-                // Лёгкая терминальная сетка
                 val gridColor = colors.borderDefault.copy(alpha = 0.28f * textAlpha)
                 for (row in 1..3) {
                     val gy = h * (row / 4f)
@@ -382,7 +421,6 @@ fun CandlesSplashScreen() {
                     }
                     val drawColor = baseColor.copy(alpha = local)
 
-                    // Мягкое свечение позади пробойной свечи
                     if (c.isAccent && local > 0.15f) {
                         val glowCenter = Offset(centerX, yAt((c.open + c.close) / 2f))
                         drawCircle(
@@ -399,7 +437,6 @@ fun CandlesSplashScreen() {
                         )
                     }
 
-                    // Плавный рост фитиля снизу вверх
                     val wickBottomY = yAt(c.low)
                     val wickTargetTopY = yAt(c.high)
                     val wickCurrentTopY = wickBottomY + (wickTargetTopY - wickBottomY) * local
@@ -411,7 +448,6 @@ fun CandlesSplashScreen() {
                         cap = StrokeCap.Round
                     )
 
-                    // Плавный рост тела свечи
                     val bodyMin = minOf(c.open, c.close)
                     val bodyMax = maxOf(c.open, c.close)
                     val bodyBottomY = yAt(bodyMin)
@@ -469,6 +505,8 @@ fun AppDrawerContent(
     settings: AppSettings,
     goalsCount: Int,
     subjectsCount: Int,
+    bankBalance: Long,
+    bankTarget: Long,
     rates: CurrencyRates,
     onSelectTab: (AppTab) -> Unit,
     onSelectTheme: (AppThemePreset) -> Unit,
@@ -554,6 +592,14 @@ fun AppDrawerContent(
                 subtitle = "Калькулятор оценок",
                 selected = activeTab == AppTab.MARKS,
                 onClick = { onSelectTab(AppTab.MARKS) }
+            )
+            Spacer(Modifier.height(6.dp))
+            DrawerMenuItem(
+                icon = Icons.Default.Savings,
+                title = "Копилка",
+                subtitle = if (bankTarget > 0L) "${formatRubles(bankBalance)} / ${formatRubles(bankTarget)}" else formatRubles(bankBalance),
+                selected = activeTab == AppTab.BANK,
+                onClick = { onSelectTab(AppTab.BANK) }
             )
 
             Spacer(Modifier.height(18.dp))
@@ -685,7 +731,6 @@ fun AppDrawerContent(
             )
             Spacer(Modifier.height(6.dp))
 
-            // Переключатель заставки при входе
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -776,10 +821,22 @@ fun DrawerMenuItem(
 @Composable
 fun TopModeSwitcher(
     activeTab: AppTab,
+    bankFillFraction: Float,
     onSelectTab: (AppTab) -> Unit,
     onOpenDrawer: () -> Unit
 ) {
     val colors = LocalAppPalette.current
+    val isBankSelected = activeTab == AppTab.BANK
+    val animatedMiniFill by animateFloatAsState(
+        targetValue = bankFillFraction.coerceIn(0f, 1f),
+        animationSpec = tween(450),
+        label = "mini_bank_fill"
+    )
+    val bankBorderColor by animateColorAsState(
+        targetValue = if (isBankSelected) colors.accent else colors.accent.copy(alpha = 0.55f),
+        animationSpec = tween(220),
+        label = "bank_btn_border"
+    )
 
     Row(
         modifier = Modifier
@@ -788,6 +845,7 @@ fun TopModeSwitcher(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Кнопка выдвижного меню слева
         Box(
             modifier = Modifier
                 .size(44.dp)
@@ -805,6 +863,7 @@ fun TopModeSwitcher(
             )
         }
 
+        // Центральный переключатель PLANNER | MARKS
         Row(
             modifier = Modifier
                 .weight(1f)
@@ -850,6 +909,64 @@ fun TopModeSwitcher(
                 }
             }
         }
+
+        // Отдельная стеклянная кнопка копилки справа с обводкой под тему
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            colors.accent.copy(alpha = if (isBankSelected) 0.34f else 0.14f),
+                            colors.surfaceElevated.copy(alpha = 0.78f),
+                            Color.White.copy(alpha = if (isBankSelected) 0.14f else 0.06f)
+                        )
+                    )
+                )
+                .border(
+                    width = if (isBankSelected) 1.8.dp else 1.2.dp,
+                    color = bankBorderColor,
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .clickable { onSelectTab(AppTab.BANK) }
+        ) {
+            // Мини-уровень заполнения копилки прямо внутри стеклянной кнопки
+            if (animatedMiniFill > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(animatedMiniFill)
+                        .background(colors.accent.copy(alpha = if (isBankSelected) 0.30f else 0.18f))
+                )
+            }
+
+            // Верхний стеклянный блик
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
+            Icon(
+                imageVector = Icons.Default.Savings,
+                contentDescription = "Копилка",
+                tint = if (isBankSelected) colors.textPrimary else colors.accent,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(22.dp)
+            )
+        }
     }
 }
 
@@ -857,7 +974,7 @@ fun TopModeSwitcher(
 fun DashboardScreen(
     goals: List<Goal>,
     onOpenGoal: (Goal) -> Unit,
-    onAddGoal: (String, String, String) -> Unit,
+    onAddGoal: (String, String, String, Long) -> Unit,
     onDeleteGoal: (Goal) -> Unit
 ) {
     val colors = LocalAppPalette.current
@@ -952,9 +1069,9 @@ fun DashboardScreen(
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
                     )
-                    val completedGoals = goals.count { it.isAllCompleted }
+                    val totalGoalsCost = goals.sumOf { it.effectivePrice }
                     Text(
-                        text = "Закрыто целей: $completedGoals",
+                        text = if (totalGoalsCost > 0L) "Бюджет: ${formatRubles(totalGoalsCost)}" else "Закрыто целей: ${goals.count { it.isAllCompleted }}",
                         color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
@@ -1029,10 +1146,13 @@ fun DashboardScreen(
             initialTitle = "",
             initialSubtitle = "",
             initialDeadline = "",
+            initialPrice = 0L,
+            isAutoPricedFromSubGoals = false,
+            subGoalsPriceSum = 0L,
             confirmText = "Создать",
             onDismiss = { showAddDialog = false },
-            onConfirm = { title, subtitle, deadline ->
-                onAddGoal(title, subtitle, deadline)
+            onConfirm = { title, subtitle, deadline, price ->
+                onAddGoal(title, subtitle, deadline, price)
                 showAddDialog = false
             }
         )
@@ -1119,6 +1239,24 @@ fun GoalCard(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
+                    }
+
+                    if (goal.effectivePrice > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.accentBg)
+                                .border(1.dp, colors.accent.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = formatRubles(goal.effectivePrice),
+                                color = colors.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
 
                     if (goal.deadline.isNotBlank()) {
@@ -1307,10 +1445,13 @@ fun ChainScreen(
             initialTitle = goal.title,
             initialSubtitle = goal.subtitle,
             initialDeadline = goal.deadline,
+            initialPrice = goal.price,
+            isAutoPricedFromSubGoals = goal.isPriceFromSubGoals,
+            subGoalsPriceSum = goal.subGoalsPriceSum,
             confirmText = "Сохранить",
             onDismiss = { showEditGoalDialog = false },
-            onConfirm = { title, subtitle, deadline ->
-                onUpdateGoal(goal.copy(title = title, subtitle = subtitle, deadline = deadline))
+            onConfirm = { title, subtitle, deadline, price ->
+                onUpdateGoal(goal.copy(title = title, subtitle = subtitle, deadline = deadline, price = price))
                 showEditGoalDialog = false
             }
         )
@@ -1321,10 +1462,11 @@ fun ChainScreen(
             dialogTitle = "Новая подцель в цепочке",
             initialTitle = "",
             initialGuide = "",
+            initialPrice = 0L,
             confirmText = "Добавить",
             onDismiss = { showAddSubDialog = false },
-            onConfirm = { title, guide ->
-                val newSub = SubGoal(title = title, guide = guide)
+            onConfirm = { title, guide, price ->
+                val newSub = SubGoal(title = title, guide = guide, price = price)
                 onUpdateGoal(goal.copy(subGoals = goal.subGoals + newSub))
                 showAddSubDialog = false
             }
@@ -1336,11 +1478,12 @@ fun ChainScreen(
             dialogTitle = "Редактировать этап",
             initialTitle = sub.title,
             initialGuide = sub.guide,
+            initialPrice = sub.price,
             confirmText = "Сохранить",
             onDismiss = { editingSubGoal = null },
-            onConfirm = { title, guide ->
+            onConfirm = { title, guide, price ->
                 val updatedSubs = goal.subGoals.map {
-                    if (it.id == sub.id) it.copy(title = title, guide = guide) else it
+                    if (it.id == sub.id) it.copy(title = title, guide = guide, price = price) else it
                 }
                 onUpdateGoal(goal.copy(subGoals = updatedSubs))
                 editingSubGoal = null
@@ -1436,6 +1579,38 @@ fun HeadGoalNode(goal: Goal) {
                     color = colors.textSecondary,
                     fontSize = 13.sp
                 )
+            }
+
+            if (goal.effectivePrice > 0L) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.accentBg)
+                            .border(1.dp, colors.accent.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "ИТОГО: ${formatRubles(goal.effectivePrice)}",
+                            color = colors.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    if (goal.isPriceFromSubGoals) {
+                        Text(
+                            text = "из подцелей",
+                            color = colors.textSecondary,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -1573,13 +1748,34 @@ fun ChainSubGoalNode(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "STEP #${(index + 1).toString().padStart(2, '0')}",
-                        color = if (subGoal.isCompleted) colors.success else colors.textMuted,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "STEP #${(index + 1).toString().padStart(2, '0')}",
+                            color = if (subGoal.isCompleted) colors.success else colors.textMuted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (subGoal.price > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(colors.accentBg)
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = formatRubles(subGoal.price),
+                                    color = colors.accent,
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = subGoal.title,
@@ -1814,7 +2010,7 @@ fun BackupDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Сохрани бэкап перед обновлением или переустановкой — сюда входят цели, оценки и настройки.",
+                    text = "Сохрани бэкап перед обновлением или переустановкой — сюда входят цели, цены, копилка, оценки и настройки.",
                     color = colors.textSecondary,
                     fontSize = 12.sp
                 )
@@ -1941,14 +2137,18 @@ fun GoalDialog(
     initialTitle: String,
     initialSubtitle: String,
     initialDeadline: String,
+    initialPrice: Long,
+    isAutoPricedFromSubGoals: Boolean,
+    subGoalsPriceSum: Long,
     confirmText: String,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, String) -> Unit
+    onConfirm: (String, String, String, Long) -> Unit
 ) {
     val colors = LocalAppPalette.current
     var title by remember { mutableStateOf(initialTitle) }
     var subtitle by remember { mutableStateOf(initialSubtitle) }
     var deadline by remember { mutableStateOf(initialDeadline) }
+    var priceText by remember { mutableStateOf(if (initialPrice > 0L) initialPrice.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1980,11 +2180,32 @@ fun GoalDialog(
                     colors = traderTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { raw -> priceText = raw.filter { it.isDigit() }.take(10) },
+                    label = { Text("Цена цели в ₽ (необязательно)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    colors = traderTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isAutoPricedFromSubGoals) {
+                    Text(
+                        text = "Сейчас итоговая цена (${formatRubles(subGoalsPriceSum)}) считается автоматически из подцелей.",
+                        color = colors.accent,
+                        fontSize = 11.sp
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { if (title.isNotBlank()) onConfirm(title.trim(), subtitle.trim(), deadline.trim()) },
+                onClick = {
+                    if (title.isNotBlank()) {
+                        val parsedPrice = priceText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        onConfirm(title.trim(), subtitle.trim(), deadline.trim(), parsedPrice)
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 shape = RoundedCornerShape(10.dp)
             ) {
@@ -2004,13 +2225,15 @@ fun SubGoalDialog(
     dialogTitle: String,
     initialTitle: String,
     initialGuide: String,
+    initialPrice: Long,
     confirmText: String,
     onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit
+    onConfirm: (String, String, Long) -> Unit
 ) {
     val colors = LocalAppPalette.current
     var title by remember { mutableStateOf(initialTitle) }
     var guide by remember { mutableStateOf(initialGuide) }
+    var priceText by remember { mutableStateOf(if (initialPrice > 0L) initialPrice.toString() else "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2021,8 +2244,17 @@ fun SubGoalDialog(
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Название этапа / подцели") },
+                    label = { Text("Название этапа (например: Видеокарта)") },
                     singleLine = true,
+                    colors = traderTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { raw -> priceText = raw.filter { it.isDigit() }.take(10) },
+                    label = { Text("Цена в ₽ (суммируется в цель)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = traderTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -2039,7 +2271,12 @@ fun SubGoalDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (title.isNotBlank()) onConfirm(title.trim(), guide.trim()) },
+                onClick = {
+                    if (title.isNotBlank()) {
+                        val parsedPrice = priceText.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                        onConfirm(title.trim(), guide.trim(), parsedPrice)
+                    }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 shape = RoundedCornerShape(10.dp)
             ) {

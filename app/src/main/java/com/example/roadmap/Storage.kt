@@ -15,7 +15,8 @@ data class BackupPayload(
     val goals: List<Goal>,
     val subjects: List<SubjectMark>,
     val theme: AppThemePreset?,
-    val splashEnabled: Boolean?
+    val splashEnabled: Boolean?,
+    val bankBalance: Long?
 )
 
 class RoadmapStorage(private val context: Context) {
@@ -31,6 +32,9 @@ class RoadmapStorage(private val context: Context) {
 
     private val currencyFile: File
         get() = File(context.filesDir, "currency_cache.json")
+
+    private val bankFile: File
+        get() = File(context.filesDir, "bank_data.json")
 
     fun saveGoals(goals: List<Goal>) {
         try {
@@ -61,6 +65,26 @@ class RoadmapStorage(private val context: Context) {
             parseSubjectsArray(JSONArray(marksFile.readText(Charsets.UTF_8)))
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    fun saveBankBalance(balance: Long) {
+        try {
+            val obj = JSONObject().apply {
+                put("balance", balance.coerceAtLeast(0L))
+            }
+            bankFile.writeText(obj.toString(), Charsets.UTF_8)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadBankBalance(): Long {
+        if (!bankFile.exists()) return 0L
+        return try {
+            val obj = JSONObject(bankFile.readText(Charsets.UTF_8))
+            obj.optLong("balance", 0L).coerceAtLeast(0L)
+        } catch (_: Exception) {
+            0L
         }
     }
 
@@ -119,12 +143,14 @@ class RoadmapStorage(private val context: Context) {
     fun exportAllToJson(
         goals: List<Goal>,
         subjects: List<SubjectMark>,
-        settings: AppSettings
+        settings: AppSettings,
+        bankBalance: Long
     ): String {
         val root = JSONObject().apply {
-            put("version", 4)
+            put("version", 5)
             put("themeId", settings.theme.id)
             put("splashEnabled", settings.splashEnabled)
+            put("bankBalance", bankBalance.coerceAtLeast(0L))
             put("goals", goalsToJsonArray(goals))
             put("subjects", subjectsToJsonArray(subjects))
         }
@@ -136,13 +162,14 @@ class RoadmapStorage(private val context: Context) {
             val trimmed = rawJson.trim()
             if (trimmed.isEmpty()) return null
             val root = JSONObject(trimmed)
-            if (!root.has("goals") && !root.has("subjects")) return null
+            if (!root.has("goals") && !root.has("subjects") && !root.has("bankBalance")) return null
 
             val goals = root.optJSONArray("goals")?.let { parseGoalsArray(it) } ?: emptyList()
             val subjects = root.optJSONArray("subjects")?.let { parseSubjectsArray(it) } ?: emptyList()
             val theme = if (root.has("themeId")) AppThemePreset.fromId(root.optString("themeId")) else null
             val splash = if (root.has("splashEnabled")) root.optBoolean("splashEnabled", true) else null
-            BackupPayload(goals, subjects, theme, splash)
+            val bankBalance = if (root.has("bankBalance")) root.optLong("bankBalance", 0L).coerceAtLeast(0L) else null
+            BackupPayload(goals, subjects, theme, splash, bankBalance)
         } catch (_: Exception) {
             null
         }
@@ -156,6 +183,7 @@ class RoadmapStorage(private val context: Context) {
                 put("title", goal.title)
                 put("subtitle", goal.subtitle)
                 put("deadline", goal.deadline)
+                put("price", goal.price.coerceAtLeast(0L))
                 val subArray = JSONArray()
                 for (sub in goal.subGoals) {
                     subArray.put(JSONObject().apply {
@@ -163,6 +191,7 @@ class RoadmapStorage(private val context: Context) {
                         put("title", sub.title)
                         put("guide", sub.guide)
                         put("isCompleted", sub.isCompleted)
+                        put("price", sub.price.coerceAtLeast(0L))
                     })
                 }
                 put("subGoals", subArray)
@@ -185,7 +214,8 @@ class RoadmapStorage(private val context: Context) {
                         id = subObj.optString("id").ifBlank { UUID.randomUUID().toString() },
                         title = subObj.optString("title"),
                         guide = subObj.optString("guide"),
-                        isCompleted = subObj.optBoolean("isCompleted", false)
+                        isCompleted = subObj.optBoolean("isCompleted", false),
+                        price = subObj.optLong("price", 0L).coerceAtLeast(0L)
                     )
                 )
             }
@@ -195,6 +225,7 @@ class RoadmapStorage(private val context: Context) {
                     title = goalObj.optString("title"),
                     subtitle = goalObj.optString("subtitle"),
                     deadline = goalObj.optString("deadline", ""),
+                    price = goalObj.optLong("price", 0L).coerceAtLeast(0L),
                     subGoals = subGoals
                 )
             )

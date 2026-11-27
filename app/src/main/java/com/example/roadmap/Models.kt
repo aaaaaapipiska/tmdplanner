@@ -1,6 +1,7 @@
 package com.example.roadmap
 
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 
@@ -8,7 +9,8 @@ data class SubGoal(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val guide: String = "",
-    val isCompleted: Boolean = false
+    val isCompleted: Boolean = false,
+    val price: Long = 0L
 )
 
 data class Goal(
@@ -16,6 +18,7 @@ data class Goal(
     val title: String,
     val subtitle: String = "",
     val deadline: String = "",
+    val price: Long = 0L,
     val subGoals: List<SubGoal> = emptyList()
 ) {
     val completedCount: Int
@@ -26,6 +29,29 @@ data class Goal(
 
     val isAllCompleted: Boolean
         get() = subGoals.isNotEmpty() && completedCount == subGoals.size
+
+    val subGoalsPriceSum: Long
+        get() = subGoals.sumOf { it.price.coerceAtLeast(0L) }
+
+    val isPriceFromSubGoals: Boolean
+        get() = subGoalsPriceSum > 0L
+
+    val effectivePrice: Long
+        get() = if (subGoalsPriceSum > 0L) subGoalsPriceSum else price.coerceAtLeast(0L)
+}
+
+fun formatRubles(amount: Long): String {
+    val negative = amount < 0L
+    val digits = abs(amount).toString()
+    val sb = StringBuilder()
+    for (i in digits.indices) {
+        if (i > 0 && (digits.length - i) % 3 == 0) {
+            sb.append(' ')
+        }
+        sb.append(digits[i])
+    }
+    val prefix = if (negative) "−" else ""
+    return "$prefix$sb ₽"
 }
 
 data class GradePlan(
