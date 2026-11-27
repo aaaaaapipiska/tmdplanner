@@ -15,6 +15,7 @@ data class Goal(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val subtitle: String = "",
+    val deadline: String = "",
     val subGoals: List<SubGoal> = emptyList()
 ) {
     val completedCount: Int
@@ -27,10 +28,29 @@ data class Goal(
         get() = subGoals.isNotEmpty() && completedCount == subGoals.size
 }
 
+data class GradePlan(
+    val fives: Int,
+    val fours: Int,
+    val isImpossible: Boolean = false
+) {
+    val total: Int get() = fives + fours
+
+    fun toButtonList(maxButtons: Int = 12): List<Int> {
+        val full = List(fives) { 5 } + List(fours) { 4 }
+        return full.take(maxButtons)
+    }
+}
+
+enum class MarksSortMode(val label: String) {
+    DEFAULT("ПОРЯДОК"),
+    LOWEST_FIRST("ОТСТАЮЩИЕ"),
+    NAME("А–Я")
+}
+
 data class SubjectMark(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
-    val targetScore: Double = 4.5,
+    val targetScore: Double = 4.56,
     val grades: List<Int> = emptyList()
 ) {
     val currentAverage: Double
@@ -39,14 +59,17 @@ data class SubjectMark(
     val isTargetReached: Boolean
         get() = grades.isNotEmpty() && currentAverage + 1e-9 >= targetScore
 
-    /**
-     * Оптимальный набор оценок (5 и 4) для достижения цели за минимум шагов.
-     * Возвращает null, если цель недостижима (например, цель 5.0, но уже есть оценка ниже 5).
-     */
-    fun neededOptimalGrades(): List<Int>? {
-        if (isTargetReached) return emptyList()
+    val deltaToTarget: Double
+        get() = if (grades.isEmpty()) -targetScore else currentAverage - targetScore
+
+    fun neededOptimalPlan(): GradePlan {
+        if (isTargetReached) return GradePlan(0, 0)
         if (targetScore >= 5.0) {
-            return if (grades.any { it < 5 }) null else listOf(5)
+            return if (grades.any { it < 5 }) {
+                GradePlan(0, 0, isImpossible = true)
+            } else {
+                GradePlan(1, 0)
+            }
         }
 
         val sum = grades.sum().toDouble()
@@ -57,26 +80,21 @@ data class SubjectMark(
             ceil((targetScore * n - sum) / (5.0 - targetScore) - 1e-9).toInt().coerceAtLeast(1)
         }
 
-        val cappedK = k.coerceAtMost(12)
-        val surplus = sum + 5.0 * cappedK - targetScore * (n + cappedK)
-        val fours = floor(surplus + 1e-9).toInt().coerceIn(0, cappedK)
-        val fives = cappedK - fours
+        val surplus = sum + 5.0 * k - targetScore * (n + k)
+        val fours = floor(surplus + 1e-9).toInt().coerceIn(0, k)
+        val fives = k - fours
 
-        return List(fives) { 5 } + List(fours) { 4 }
+        return GradePlan(fives = fives, fours = fours)
     }
 
-    /**
-     * Альтернативный вариант — только четвёрками (работает, если желаемый балл < 4.0).
-     */
-    fun neededFoursOnly(): List<Int> {
-        if (isTargetReached || targetScore >= 4.0) return emptyList()
+    fun neededFoursOnlyCount(): Int {
+        if (isTargetReached || targetScore >= 4.0) return 0
         val sum = grades.sum().toDouble()
         val n = grades.size
-        val m = if (n == 0) {
+        return if (n == 0) {
             1
         } else {
             ceil((targetScore * n - sum) / (4.0 - targetScore) - 1e-9).toInt().coerceAtLeast(1)
         }
-        return List(m.coerceAtMost(12)) { 4 }
     }
 }
