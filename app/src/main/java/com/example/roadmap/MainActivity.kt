@@ -12,9 +12,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,8 +25,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -34,11 +38,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -46,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class AppTab { PLANNER, MARKS }
 
@@ -58,34 +68,53 @@ class MainActivity : ComponentActivity() {
         )
         val storage = RoadmapStorage(applicationContext)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    background = TraderColors.BgDark,
-                    surface = TraderColors.CardDark,
-                    primary = TraderColors.GoldAccent,
-                    onPrimary = Color.Black,
-                    onBackground = TraderColors.TextPrimary,
-                    onSurface = TraderColors.TextPrimary
-                )
-            ) {
-                RoadmapApp(storage)
-            }
+            RoadmapApp(storage)
         }
     }
 }
 
 @Composable
 fun RoadmapApp(storage: RoadmapStorage) {
-    var showSplash by remember { mutableStateOf(true) }
+    var settings by remember { mutableStateOf(storage.loadSettings()) }
+    var showSplash by remember { mutableStateOf(settings.splashEnabled) }
     var activeTab by remember { mutableStateOf(AppTab.PLANNER) }
     var goals by remember { mutableStateOf(storage.loadGoals()) }
     var subjects by remember { mutableStateOf(storage.loadSubjects()) }
     var selectedGoalId by remember { mutableStateOf<String?>(null) }
+
     var showBackupDialog by remember { mutableStateOf(false) }
+    var showCurrencyDialog by remember { mutableStateOf(false) }
+    var currencyRates by remember { mutableStateOf(storage.loadCurrencyRates()) }
+    var isRefreshingRates by remember { mutableStateOf(false) }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val palette = resolvePalette(settings.theme)
+
+    fun refreshRatesSilently() {
+        if (isRefreshingRates) return
+        scope.launch {
+            isRefreshingRates = true
+            val fresh = CurrencyFetcher.fetchLiveRates()
+            if (fresh != null) {
+                currencyRates = fresh
+                storage.saveCurrencyRates(fresh)
+            }
+            isRefreshingRates = false
+        }
+    }
 
     LaunchedEffect(Unit) {
-        delay(1100)
-        showSplash = false
+        launch { refreshRatesSilently() }
+        if (showSplash) {
+            delay(760)
+            showSplash = false
+        }
+    }
+
+    fun updateSettings(newSettings: AppSettings) {
+        settings = newSettings
+        storage.saveSettings(newSettings)
     }
 
     fun updateGoals(newList: List<Goal>) {
@@ -98,103 +127,649 @@ fun RoadmapApp(storage: RoadmapStorage) {
         storage.saveSubjects(newList)
     }
 
-    BackHandler(enabled = !showSplash && selectedGoalId != null) {
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
+    BackHandler(enabled = !showSplash && !drawerState.isOpen && selectedGoalId != null) {
         selectedGoalId = null
     }
 
-    // Основной экран всегда примонтирован с первого кадра — отступы статус-бара не багаются при холодном старте
+    CompositionLocalProvider(LocalAppPalette provides palette) {
+        MaterialTheme(
+            colorScheme = darkColorScheme(
+                background = palette.bgDark,
+                surface = palette.cardDark,
+                primary = palette.accent,
+                onPrimary = palette.onAccent,
+                onBackground = palette.textPrimary,
+                onSurface = palette.textPrimary
+            )
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.bgDark)
+            ) {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    gesturesEnabled = !showSplash && selectedGoalId == null,
+                    drawerContent = {
+                        AppDrawerContent(
+                            activeTab = activeTab,
+                            settings = settings,
+                            goalsCount = goals.size,
+                            subjectsCount = subjects.size,
+                            rates = currencyRates,
+                            onSelectTab = { tab ->
+                                activeTab = tab
+                                selectedGoalId = null
+                                scope.launch { drawerState.close() }
+                            },
+                            onSelectTheme = { theme ->
+                                updateSettings(settings.copy(theme = theme))
+                            },
+                            onToggleSplash = { enabled ->
+                                updateSettings(settings.copy(splashEnabled = enabled))
+                            },
+                            onOpenCurrency = {
+                                scope.launch { drawerState.close() }
+                                showCurrencyDialog = true
+                            },
+                            onOpenBackup = {
+                                scope.launch { drawerState.close() }
+                                showBackupDialog = true
+                            }
+                        )
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(palette.bgDark)
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                    ) {
+                        if (selectedGoalId == null) {
+                            TopModeSwitcher(
+                                activeTab = activeTab,
+                                onSelectTab = { activeTab = it },
+                                onOpenDrawer = { scope.launch { drawerState.open() } }
+                            )
+                        }
+
+                        Box(modifier = Modifier.weight(1f)) {
+                            AnimatedContent(
+                                targetState = Pair(activeTab, selectedGoalId),
+                                transitionSpec = {
+                                    fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                                },
+                                label = "main_content_transition"
+                            ) { (tab, currentGoalId) ->
+                                val selectedGoal = goals.find { it.id == currentGoalId }
+
+                                if (selectedGoal != null) {
+                                    ChainScreen(
+                                        goal = selectedGoal,
+                                        onBack = { selectedGoalId = null },
+                                        onUpdateGoal = { updated ->
+                                            updateGoals(goals.map { if (it.id == updated.id) updated else it })
+                                        }
+                                    )
+                                } else if (tab == AppTab.PLANNER) {
+                                    DashboardScreen(
+                                        goals = goals,
+                                        onOpenGoal = { selectedGoalId = it.id },
+                                        onAddGoal = { title, subtitle, deadline ->
+                                            updateGoals(goals + Goal(title = title, subtitle = subtitle, deadline = deadline))
+                                        },
+                                        onDeleteGoal = { goal ->
+                                            updateGoals(goals.filterNot { it.id == goal.id })
+                                        }
+                                    )
+                                } else {
+                                    MarksScreen(
+                                        subjects = subjects,
+                                        onAddSubject = { name, target, grades ->
+                                            updateSubjects(subjects + SubjectMark(name = name, targetScore = target, grades = grades))
+                                        },
+                                        onUpdateSubject = { updated ->
+                                            updateSubjects(subjects.map { if (it.id == updated.id) updated else it })
+                                        },
+                                        onDeleteSubject = { subj ->
+                                            updateSubjects(subjects.filterNot { it.id == subj.id })
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (selectedGoalId == null) {
+                                CurrencyMiniWidget(
+                                    rates = currencyRates,
+                                    isRefreshing = isRefreshingRates,
+                                    onClick = { showCurrencyDialog = true },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showSplash,
+                    exit = fadeOut(tween(260))
+                ) {
+                    CandlesSplashScreen()
+                }
+            }
+
+            if (showCurrencyDialog) {
+                CurrencyConverterDialog(
+                    rates = currencyRates,
+                    isRefreshing = isRefreshingRates,
+                    onRefresh = { refreshRatesSilently() },
+                    onDismiss = { showCurrencyDialog = false }
+                )
+            }
+
+            if (showBackupDialog) {
+                BackupDialog(
+                    backupJson = storage.exportAllToJson(goals, subjects, settings),
+                    onDismiss = { showBackupDialog = false },
+                    onRestore = { rawJson ->
+                        val parsed = storage.importAllFromJson(rawJson)
+                        if (parsed != null) {
+                            updateGoals(parsed.goals)
+                            updateSubjects(parsed.subjects)
+                            val updatedSettings = settings.copy(
+                                theme = parsed.theme ?: settings.theme,
+                                splashEnabled = parsed.splashEnabled ?: settings.splashEnabled
+                            )
+                            updateSettings(updatedSettings)
+                            selectedGoalId = null
+                            showBackupDialog = false
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+private data class SplashCandle(
+    val low: Float,
+    val high: Float,
+    val open: Float,
+    val close: Float,
+    val isAccent: Boolean = false
+)
+
+@Composable
+fun CandlesSplashScreen() {
+    val colors = LocalAppPalette.current
+    val progress = remember { Animatable(0f) }
+
+    val candles = remember {
+        listOf(
+            SplashCandle(low = 0.14f, open = 0.22f, close = 0.39f, high = 0.46f),
+            SplashCandle(low = 0.26f, open = 0.41f, close = 0.31f, high = 0.47f),
+            SplashCandle(low = 0.29f, open = 0.35f, close = 0.58f, high = 0.65f),
+            SplashCandle(low = 0.46f, open = 0.53f, close = 0.72f, high = 0.79f),
+            SplashCandle(low = 0.58f, open = 0.66f, close = 0.90f, high = 0.97f, isAccent = true)
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 560, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val p = progress.value
+    val textAlpha = ((p - 0.18f) / 0.45f).coerceIn(0f, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(TraderColors.BgDark)
+            .background(colors.bgDark)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(modifier = Modifier.size(width = 168.dp, height = 112.dp)) {
+                val w = size.width
+                val h = size.height
+
+                // Лёгкая терминальная сетка
+                val gridColor = colors.borderDefault.copy(alpha = 0.28f * textAlpha)
+                for (row in 1..3) {
+                    val gy = h * (row / 4f)
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(0f, gy),
+                        end = Offset(w, gy),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                val slotWidth = w / candles.size
+                val bodyWidth = slotWidth * 0.46f
+                val wickWidth = 2.4.dp.toPx()
+                val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+
+                fun yAt(v: Float): Float = h * (1f - v)
+
+                candles.forEachIndexed { index, c ->
+                    val local = ((p - index * 0.11f) / 0.46f).coerceIn(0f, 1f)
+                    if (local <= 0f) return@forEachIndexed
+
+                    val centerX = slotWidth * index + slotWidth / 2f
+                    val isBull = c.close >= c.open
+                    val baseColor = when {
+                        c.isAccent -> colors.accent
+                        isBull -> colors.success
+                        else -> colors.textMuted
+                    }
+                    val drawColor = baseColor.copy(alpha = local)
+
+                    // Мягкое свечение позади пробойной свечи
+                    if (c.isAccent && local > 0.15f) {
+                        val glowCenter = Offset(centerX, yAt((c.open + c.close) / 2f))
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    colors.accent.copy(alpha = 0.28f * local),
+                                    Color.Transparent
+                                ),
+                                center = glowCenter,
+                                radius = slotWidth * 1.45f
+                            ),
+                            radius = slotWidth * 1.45f,
+                            center = glowCenter
+                        )
+                    }
+
+                    // Плавный рост фитиля снизу вверх
+                    val wickBottomY = yAt(c.low)
+                    val wickTargetTopY = yAt(c.high)
+                    val wickCurrentTopY = wickBottomY + (wickTargetTopY - wickBottomY) * local
+                    drawLine(
+                        color = drawColor,
+                        start = Offset(centerX, wickBottomY),
+                        end = Offset(centerX, wickCurrentTopY),
+                        strokeWidth = wickWidth,
+                        cap = StrokeCap.Round
+                    )
+
+                    // Плавный рост тела свечи
+                    val bodyMin = minOf(c.open, c.close)
+                    val bodyMax = maxOf(c.open, c.close)
+                    val bodyBottomY = yAt(bodyMin)
+                    val bodyTargetTopY = yAt(bodyMax)
+                    val bodyCurrentTopY = bodyBottomY + (bodyTargetTopY - bodyBottomY) * local
+                    val bodyHeight = (bodyBottomY - bodyCurrentTopY).coerceAtLeast(3.dp.toPx())
+
+                    drawRoundRect(
+                        color = drawColor,
+                        topLeft = Offset(centerX - bodyWidth / 2f, bodyBottomY - bodyHeight),
+                        size = Size(bodyWidth, bodyHeight),
+                        cornerRadius = corner
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Text(
+                text = "PLANNER",
+                color = colors.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFamily = FontFamily.Monospace,
+                letterSpacing = 5.sp,
+                modifier = Modifier.graphicsLayer {
+                    alpha = textAlpha
+                    translationY = (1f - textAlpha) * 14f
+                }
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .width(72.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(colors.surfaceElevated)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(p)
+                        .fillMaxHeight()
+                        .background(colors.accent)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AppDrawerContent(
+    activeTab: AppTab,
+    settings: AppSettings,
+    goalsCount: Int,
+    subjectsCount: Int,
+    rates: CurrencyRates,
+    onSelectTab: (AppTab) -> Unit,
+    onSelectTheme: (AppThemePreset) -> Unit,
+    onToggleSplash: (Boolean) -> Unit,
+    onOpenCurrency: () -> Unit,
+    onOpenBackup: () -> Unit
+) {
+    val colors = LocalAppPalette.current
+    val systemResolvedPreview = resolvePalette(AppThemePreset.SYSTEM_DYNAMIC)
+
+    ModalDrawerSheet(
+        drawerContainerColor = colors.cardDark,
+        drawerContentColor = colors.textPrimary,
+        modifier = Modifier.width(304.dp)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
-            if (selectedGoalId == null) {
-                TopModeSwitcher(
-                    activeTab = activeTab,
-                    onSelectTab = { activeTab = it },
-                    onOpenBackup = { showBackupDialog = true }
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.accentBg)
+                        .border(1.5.dp, colors.accent, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "P",
+                        color = colors.accent,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Black,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "PLANNER",
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontFamily = FontFamily.Monospace,
+                        letterSpacing = 1.5.sp
+                    )
+                    Text(
+                        text = "Целей: $goalsCount • Предметов: $subjectsCount",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
             }
 
-            Box(modifier = Modifier.weight(1f)) {
-                AnimatedContent(
-                    targetState = Pair(activeTab, selectedGoalId),
-                    transitionSpec = {
-                        fadeIn(tween(220)) togetherWith fadeOut(tween(180))
-                    },
-                    label = "main_content_transition"
-                ) { (tab, currentGoalId) ->
-                    val selectedGoal = goals.find { it.id == currentGoalId }
+            Spacer(Modifier.height(18.dp))
+            HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+            Spacer(Modifier.height(16.dp))
 
-                    if (selectedGoal != null) {
-                        ChainScreen(
-                            goal = selectedGoal,
-                            onBack = { selectedGoalId = null },
-                            onUpdateGoal = { updated ->
-                                updateGoals(goals.map { if (it.id == updated.id) updated else it })
-                            }
-                        )
-                    } else if (tab == AppTab.PLANNER) {
-                        DashboardScreen(
-                            goals = goals,
-                            onOpenGoal = { selectedGoalId = it.id },
-                            onAddGoal = { title, subtitle, deadline ->
-                                updateGoals(goals + Goal(title = title, subtitle = subtitle, deadline = deadline))
-                            },
-                            onDeleteGoal = { goal ->
-                                updateGoals(goals.filterNot { it.id == goal.id })
-                            }
-                        )
+            Text(
+                text = "НАВИГАЦИЯ",
+                color = colors.textMuted,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Spacer(Modifier.height(8.dp))
+
+            DrawerMenuItem(
+                icon = Icons.Default.AccountTree,
+                title = "Planner",
+                subtitle = "Цели и цепочки",
+                selected = activeTab == AppTab.PLANNER,
+                onClick = { onSelectTab(AppTab.PLANNER) }
+            )
+            Spacer(Modifier.height(6.dp))
+            DrawerMenuItem(
+                icon = Icons.Default.School,
+                title = "Marks",
+                subtitle = "Калькулятор оценок",
+                selected = activeTab == AppTab.MARKS,
+                onClick = { onSelectTab(AppTab.MARKS) }
+            )
+
+            Spacer(Modifier.height(18.dp))
+            HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+            Spacer(Modifier.height(16.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Palette,
+                    contentDescription = null,
+                    tint = colors.accent,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "ТЕМА ОФОРМЛЕНИЯ",
+                    color = colors.textMuted,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppThemePreset.entries.forEach { preset ->
+                    val isSelected = preset == settings.theme
+                    val previewPalette = if (preset == AppThemePreset.SYSTEM_DYNAMIC) {
+                        systemResolvedPreview
                     } else {
-                        MarksScreen(
-                            subjects = subjects,
-                            onAddSubject = { name, target, grades ->
-                                updateSubjects(subjects + SubjectMark(name = name, targetScore = target, grades = grades))
-                            },
-                            onUpdateSubject = { updated ->
-                                updateSubjects(subjects.map { if (it.id == updated.id) updated else it })
-                            },
-                            onDeleteSubject = { subj ->
-                                updateSubjects(subjects.filterNot { it.id == subj.id })
-                            }
-                        )
+                        preset.staticPalette
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isSelected) colors.accentBg else colors.surfaceElevated)
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) colors.accent else colors.borderDefault,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { onSelectTheme(preset) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(previewPalette.bgDark)
+                                    .border(1.dp, previewPalette.borderDefault, CircleShape)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(previewPalette.accent)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(previewPalette.success)
+                            )
+                        }
+
+                        Spacer(Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = preset.title,
+                                color = if (isSelected) colors.accent else colors.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Splash-экран поверх основного слоя, плавно растворяется без пересчёта инсетов
-        AnimatedVisibility(
-            visible = showSplash,
-            exit = fadeOut(tween(380))
-        ) {
-            SplashScreen()
+            Spacer(Modifier.height(18.dp))
+            HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                text = "ИНСТРУМЕНТЫ И НАСТРОЙКИ",
+                color = colors.textMuted,
+                fontSize = 10.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Spacer(Modifier.height(8.dp))
+
+            DrawerMenuItem(
+                icon = Icons.Default.CurrencyExchange,
+                title = "Конвертер валют",
+                subtitle = "$1 = ${String.format(Locale.US, "%.2f", rates.usdToRub)} ₽ • €1 = ${String.format(Locale.US, "%.2f", rates.eurToRub)} ₽",
+                selected = false,
+                onClick = onOpenCurrency
+            )
+            Spacer(Modifier.height(6.dp))
+            DrawerMenuItem(
+                icon = Icons.Default.ImportExport,
+                title = "Бэкап данных (JSON)",
+                subtitle = "Экспорт и восстановление",
+                selected = false,
+                onClick = onOpenBackup
+            )
+            Spacer(Modifier.height(6.dp))
+
+            // Переключатель заставки при входе
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surfaceElevated)
+                    .border(1.dp, colors.borderDefault, RoundedCornerShape(12.dp))
+                    .clickable { onToggleSplash(!settings.splashEnabled) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Заставка при входе",
+                        color = colors.textPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (settings.splashEnabled) "Анимация свечей (0.7с)" else "Мгновенный запуск",
+                        color = colors.textSecondary,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = settings.splashEnabled,
+                    onCheckedChange = onToggleSplash,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = colors.onAccent,
+                        checkedTrackColor = colors.accent,
+                        uncheckedThumbColor = colors.textSecondary,
+                        uncheckedTrackColor = colors.bgDark,
+                        uncheckedBorderColor = colors.borderDefault
+                    )
+                )
+            }
         }
     }
+}
 
-    if (showBackupDialog) {
-        BackupDialog(
-            backupJson = storage.exportAllToJson(goals, subjects),
-            onDismiss = { showBackupDialog = false },
-            onRestore = { rawJson ->
-                val parsed = storage.importAllFromJson(rawJson)
-                if (parsed != null) {
-                    updateGoals(parsed.first)
-                    updateSubjects(parsed.second)
-                    selectedGoalId = null
-                    showBackupDialog = false
-                    true
-                } else {
-                    false
-                }
-            }
+@Composable
+fun DrawerMenuItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = LocalAppPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) colors.accentBg else colors.surfaceElevated)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) colors.accent else colors.borderDefault,
+                shape = RoundedCornerShape(12.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) colors.accent else colors.textSecondary,
+            modifier = Modifier.size(20.dp)
         )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (selected) colors.accent else colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -202,8 +777,10 @@ fun RoadmapApp(storage: RoadmapStorage) {
 fun TopModeSwitcher(
     activeTab: AppTab,
     onSelectTab: (AppTab) -> Unit,
-    onOpenBackup: () -> Unit
+    onOpenDrawer: () -> Unit
 ) {
+    val colors = LocalAppPalette.current
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -211,12 +788,29 @@ fun TopModeSwitcher(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.borderDefault, RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenDrawer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Menu,
+                contentDescription = "Меню",
+                tint = colors.accent,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
         Row(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(TraderColors.SurfaceElevated)
-                .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(12.dp))
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.borderDefault, RoundedCornerShape(12.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -226,12 +820,12 @@ fun TopModeSwitcher(
             ).forEach { (tab, label) ->
                 val selected = activeTab == tab
                 val bg by animateColorAsState(
-                    targetValue = if (selected) TraderColors.GoldAccent else Color.Transparent,
+                    targetValue = if (selected) colors.accent else Color.Transparent,
                     animationSpec = tween(220),
                     label = "tab_bg"
                 )
                 val textColor by animateColorAsState(
-                    targetValue = if (selected) Color.Black else TraderColors.TextSecondary,
+                    targetValue = if (selected) colors.onAccent else colors.textSecondary,
                     animationSpec = tween(220),
                     label = "tab_text"
                 )
@@ -256,45 +850,6 @@ fun TopModeSwitcher(
                 }
             }
         }
-
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(TraderColors.SurfaceElevated)
-                .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(12.dp))
-                .clickable(onClick = onOpenBackup),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Default.ImportExport,
-                contentDescription = "Бэкап JSON",
-                tint = TraderColors.TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun SplashScreen() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF2B2F36))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {}
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.app_logo),
-            contentDescription = "Planner Logo",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(260.dp)
-        )
     }
 }
 
@@ -305,6 +860,7 @@ fun DashboardScreen(
     onAddGoal: (String, String, String) -> Unit,
     onDeleteGoal: (Goal) -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var showAddDialog by remember { mutableStateOf(false) }
     var goalToDelete by remember { mutableStateOf<Goal?>(null) }
 
@@ -315,7 +871,6 @@ fun DashboardScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Компактная сводка в стиле Marks без лишних декоративных заголовков
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -329,13 +884,13 @@ fun DashboardScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(TraderColors.SurfaceElevated)
-                            .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(14.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderDefault, RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 11.dp)
                     ) {
                         Text(
                             text = "ЭТАПЫ",
-                            color = TraderColors.GoldAccent,
+                            color = colors.accent,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -344,7 +899,7 @@ fun DashboardScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "$doneSubs / $totalSubs",
-                            color = TraderColors.TextPrimary,
+                            color = colors.textPrimary,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -352,7 +907,7 @@ fun DashboardScreen(
                     }
 
                     val pctBorder by animateColorAsState(
-                        targetValue = if (isAllDone) TraderColors.GreenNeon else TraderColors.BorderDefault,
+                        targetValue = if (isAllDone) colors.success else colors.borderDefault,
                         animationSpec = tween(300),
                         label = "pct_border"
                     )
@@ -360,13 +915,13 @@ fun DashboardScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isAllDone) TraderColors.GreenBg else TraderColors.SurfaceElevated)
+                            .background(if (isAllDone) colors.successBg else colors.surfaceElevated)
                             .border(1.dp, pctBorder, RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 11.dp)
                     ) {
                         Text(
                             text = "ПРОГРЕСС",
-                            color = if (isAllDone) TraderColors.GreenNeon else TraderColors.TextSecondary,
+                            color = if (isAllDone) colors.success else colors.textSecondary,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -375,7 +930,7 @@ fun DashboardScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = "${(overallProgress * 100).toInt()}%",
-                            color = if (overallProgress > 0f) TraderColors.GreenNeon else TraderColors.TextPrimary,
+                            color = if (overallProgress > 0f) colors.success else colors.textPrimary,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -393,21 +948,21 @@ fun DashboardScreen(
                 ) {
                     Text(
                         text = "Целей: ${goals.size}",
-                        color = TraderColors.TextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
                     )
                     val completedGoals = goals.count { it.isAllCompleted }
                     Text(
                         text = "Закрыто целей: $completedGoals",
-                        color = TraderColors.TextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
             }
 
-            HorizontalDivider(color = TraderColors.BorderDefault, thickness = 1.dp)
+            HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
 
             if (goals.isEmpty()) {
                 Box(
@@ -420,20 +975,20 @@ fun DashboardScreen(
                         Icon(
                             imageVector = Icons.Default.AccountTree,
                             contentDescription = null,
-                            tint = TraderColors.TextMuted,
+                            tint = colors.textMuted,
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
                             text = "Пока нет активных целей",
-                            color = TraderColors.TextPrimary,
+                            color = colors.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Нажми «+», чтобы создать первую цепочку",
-                            color = TraderColors.TextSecondary,
+                            color = colors.textSecondary,
                             fontSize = 13.sp
                         )
                     }
@@ -457,8 +1012,8 @@ fun DashboardScreen(
 
         FloatingActionButton(
             onClick = { showAddDialog = true },
-            containerColor = TraderColors.GoldAccent,
-            contentColor = Color.Black,
+            containerColor = colors.accent,
+            contentColor = colors.onAccent,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -486,12 +1041,12 @@ fun DashboardScreen(
     goalToDelete?.let { goal ->
         AlertDialog(
             onDismissRequest = { goalToDelete = null },
-            containerColor = TraderColors.CardDark,
-            title = { Text("Удалить цель?", color = TraderColors.TextPrimary) },
+            containerColor = colors.cardDark,
+            title = { Text("Удалить цель?", color = colors.textPrimary) },
             text = {
                 Text(
                     "Цепочка «${goal.title}» и все её этапы будут удалены безвозвратно.",
-                    color = TraderColors.TextSecondary
+                    color = colors.textSecondary
                 )
             },
             confirmButton = {
@@ -499,12 +1054,12 @@ fun DashboardScreen(
                     onDeleteGoal(goal)
                     goalToDelete = null
                 }) {
-                    Text("Удалить", color = TraderColors.RedDanger, fontWeight = FontWeight.Bold)
+                    Text("Удалить", color = colors.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { goalToDelete = null }) {
-                    Text("Отмена", color = TraderColors.TextSecondary)
+                    Text("Отмена", color = colors.textSecondary)
                 }
             }
         )
@@ -517,13 +1072,14 @@ fun GoalCard(
     onClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val colors = LocalAppPalette.current
     val borderColor by animateColorAsState(
-        targetValue = if (goal.isAllCompleted) TraderColors.GreenNeon else TraderColors.BorderDefault,
+        targetValue = if (goal.isAllCompleted) colors.success else colors.borderDefault,
         animationSpec = tween(300),
         label = "goal_border"
     )
     val bgColor by animateColorAsState(
-        targetValue = if (goal.isAllCompleted) TraderColors.GreenBg else TraderColors.CardDark,
+        targetValue = if (goal.isAllCompleted) colors.successBg else colors.cardDark,
         animationSpec = tween(300),
         label = "goal_bg"
     )
@@ -552,12 +1108,12 @@ fun GoalCard(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (goal.isAllCompleted) TraderColors.GreenNeon else TraderColors.GoldAccent)
+                                .background(if (goal.isAllCompleted) colors.success else colors.accent)
                         )
                         Spacer(Modifier.width(7.dp))
                         Text(
                             text = if (goal.isAllCompleted) "ВЫПОЛНЕНО" else "В РАБОТЕ",
-                            color = if (goal.isAllCompleted) TraderColors.GreenNeon else TraderColors.GoldAccent,
+                            color = if (goal.isAllCompleted) colors.success else colors.accent,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -569,13 +1125,13 @@ fun GoalCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(TraderColors.SurfaceElevated)
-                                .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(6.dp))
+                                .background(colors.surfaceElevated)
+                                .border(1.dp, colors.borderDefault, RoundedCornerShape(6.dp))
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = goal.deadline,
-                                color = TraderColors.TextSecondary,
+                                color = colors.textSecondary,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -585,7 +1141,7 @@ fun GoalCard(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = goal.title,
-                    color = TraderColors.TextPrimary,
+                    color = colors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     textDecoration = if (goal.isAllCompleted) TextDecoration.LineThrough else TextDecoration.None
@@ -594,7 +1150,7 @@ fun GoalCard(
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = goal.subtitle,
-                        color = TraderColors.TextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 13.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -609,7 +1165,7 @@ fun GoalCard(
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = "Удалить",
-                    tint = TraderColors.TextMuted,
+                    tint = colors.textMuted,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -626,13 +1182,13 @@ fun GoalCard(
         ) {
             Text(
                 text = "Этапы: ${goal.completedCount} / ${goal.subGoals.size}",
-                color = TraderColors.TextSecondary,
+                color = colors.textSecondary,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace
             )
             Text(
                 text = "${(goal.progress * 100).toInt()}%",
-                color = if (goal.progress > 0f) TraderColors.GreenNeon else TraderColors.TextSecondary,
+                color = if (goal.progress > 0f) colors.success else colors.textSecondary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace
@@ -647,6 +1203,7 @@ fun ChainScreen(
     onBack: () -> Unit,
     onUpdateGoal: (Goal) -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var showEditGoalDialog by remember { mutableStateOf(false) }
     var showAddSubDialog by remember { mutableStateOf(false) }
     var editingSubGoal by remember { mutableStateOf<SubGoal?>(null) }
@@ -672,12 +1229,12 @@ fun ChainScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Назад",
-                    tint = TraderColors.TextPrimary
+                    tint = colors.textPrimary
                 )
             }
             Text(
                 text = "ЦЕПОЧКА ИСПОЛНЕНИЯ",
-                color = TraderColors.TextSecondary,
+                color = colors.textSecondary,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
@@ -688,13 +1245,13 @@ fun ChainScreen(
                 Icon(
                     imageVector = Icons.Default.Edit,
                     contentDescription = "Изменить цель",
-                    tint = TraderColors.TextSecondary,
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        HorizontalDivider(color = TraderColors.BorderDefault, thickness = 1.dp)
+        HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -794,18 +1351,19 @@ fun ChainScreen(
 
 @Composable
 fun HeadGoalNode(goal: Goal) {
+    val colors = LocalAppPalette.current
     val borderColor by animateColorAsState(
-        targetValue = if (goal.isAllCompleted) TraderColors.GreenNeon else TraderColors.GoldAccent,
+        targetValue = if (goal.isAllCompleted) colors.success else colors.accent,
         animationSpec = tween(350),
         label = "head_border"
     )
     val bgColor by animateColorAsState(
-        targetValue = if (goal.isAllCompleted) TraderColors.GreenBg else TraderColors.SurfaceElevated,
+        targetValue = if (goal.isAllCompleted) colors.successBg else colors.surfaceElevated,
         animationSpec = tween(350),
         label = "head_bg"
     )
     val stemColor by animateColorAsState(
-        targetValue = if (goal.subGoals.firstOrNull()?.isCompleted == true) TraderColors.GreenNeon else TraderColors.BorderDefault,
+        targetValue = if (goal.subGoals.firstOrNull()?.isCompleted == true) colors.success else colors.borderDefault,
         animationSpec = tween(350),
         label = "head_stem"
     )
@@ -831,12 +1389,12 @@ fun HeadGoalNode(goal: Goal) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(if (goal.isAllCompleted) TraderColors.GreenNeon else TraderColors.GoldAccent)
+                            .background(if (goal.isAllCompleted) colors.success else colors.accent)
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = if (goal.isAllCompleted) "ЦЕЛЬ ДОСТИГНУТА" else "ГЛАВНАЯ ЦЕЛЬ",
-                            color = Color.Black,
+                            color = if (goal.isAllCompleted) Color.Black else colors.onAccent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = FontFamily.Monospace
@@ -845,7 +1403,7 @@ fun HeadGoalNode(goal: Goal) {
                     if (goal.deadline.isNotBlank()) {
                         Text(
                             text = goal.deadline,
-                            color = TraderColors.TextSecondary,
+                            color = colors.textSecondary,
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace
                         )
@@ -854,7 +1412,7 @@ fun HeadGoalNode(goal: Goal) {
 
                 Text(
                     text = "${(goal.progress * 100).toInt()}%",
-                    color = if (goal.progress > 0f) TraderColors.GreenNeon else TraderColors.GoldAccent,
+                    color = if (goal.progress > 0f) colors.success else colors.accent,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
@@ -865,7 +1423,7 @@ fun HeadGoalNode(goal: Goal) {
 
             Text(
                 text = goal.title,
-                color = TraderColors.TextPrimary,
+                color = colors.textPrimary,
                 fontSize = 21.sp,
                 fontWeight = FontWeight.Bold,
                 textDecoration = if (goal.isAllCompleted) TextDecoration.LineThrough else TextDecoration.None
@@ -875,7 +1433,7 @@ fun HeadGoalNode(goal: Goal) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = goal.subtitle,
-                    color = TraderColors.TextSecondary,
+                    color = colors.textSecondary,
                     fontSize = 13.sp
                 )
             }
@@ -916,23 +1474,24 @@ fun ChainSubGoalNode(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = LocalAppPalette.current
     val accentColor by animateColorAsState(
-        targetValue = if (subGoal.isCompleted) TraderColors.GreenNeon else TraderColors.BorderDefault,
+        targetValue = if (subGoal.isCompleted) colors.success else colors.borderDefault,
         animationSpec = tween(280),
         label = "node_accent"
     )
     val topLineColor by animateColorAsState(
-        targetValue = if (subGoal.isCompleted && isPrevCompleted) TraderColors.GreenNeon else TraderColors.BorderDefault,
+        targetValue = if (subGoal.isCompleted && isPrevCompleted) colors.success else colors.borderDefault,
         animationSpec = tween(280),
         label = "top_line"
     )
     val cardBgColor by animateColorAsState(
-        targetValue = if (subGoal.isCompleted) TraderColors.GreenBg else TraderColors.CardDark,
+        targetValue = if (subGoal.isCompleted) colors.successBg else colors.cardDark,
         animationSpec = tween(280),
         label = "card_bg"
     )
     val titleColor by animateColorAsState(
-        targetValue = if (subGoal.isCompleted) TraderColors.GreenNeon else TraderColors.TextPrimary,
+        targetValue = if (subGoal.isCompleted) colors.success else colors.textPrimary,
         animationSpec = tween(280),
         label = "title_color"
     )
@@ -970,7 +1529,7 @@ fun ChainSubGoalNode(
                 .padding(top = 14.dp)
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(if (subGoal.isCompleted) TraderColors.GreenNeon else TraderColors.BgDark)
+                .background(if (subGoal.isCompleted) colors.success else colors.bgDark)
                 .border(2.dp, accentColor, CircleShape)
                 .clickable(onClick = onToggleComplete),
             contentAlignment = Alignment.Center
@@ -985,7 +1544,7 @@ fun ChainSubGoalNode(
             } else {
                 Text(
                     text = "${index + 1}",
-                    color = TraderColors.TextSecondary,
+                    color = colors.textSecondary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
@@ -1016,7 +1575,7 @@ fun ChainSubGoalNode(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "STEP #${(index + 1).toString().padStart(2, '0')}",
-                        color = if (subGoal.isCompleted) TraderColors.GreenNeon else TraderColors.TextMuted,
+                        color = if (subGoal.isCompleted) colors.success else colors.textMuted,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -1034,7 +1593,7 @@ fun ChainSubGoalNode(
                 Icon(
                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                     contentDescription = "Подробнее",
-                    tint = TraderColors.TextSecondary,
+                    tint = colors.textSecondary,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1046,12 +1605,12 @@ fun ChainSubGoalNode(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = TraderColors.BorderDefault, thickness = 1.dp)
+                    HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
                     Spacer(Modifier.height(10.dp))
 
                     Text(
                         text = "ПЛАН ИСПОЛНЕНИЯ",
-                        color = TraderColors.GoldAccent,
+                        color = colors.accent,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -1060,7 +1619,7 @@ fun ChainSubGoalNode(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = subGoal.guide.ifBlank { "Заметки пока не добавлены. Нажми на карандаш, чтобы расписать план." },
-                        color = if (subGoal.guide.isBlank()) TraderColors.TextMuted else TraderColors.TextSecondary,
+                        color = if (subGoal.guide.isBlank()) colors.textMuted else colors.textSecondary,
                         fontSize = 13.sp,
                         lineHeight = 19.sp
                     )
@@ -1078,13 +1637,13 @@ fun ChainSubGoalNode(
                             shape = RoundedCornerShape(10.dp),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (subGoal.isCompleted) TraderColors.BorderDefault else TraderColors.GreenNeon
+                                if (subGoal.isCompleted) colors.borderDefault else colors.success
                             ),
                             contentPadding = PaddingValues(vertical = 6.dp)
                         ) {
                             Text(
                                 text = if (subGoal.isCompleted) "Снять" else "Готово",
-                                color = if (subGoal.isCompleted) TraderColors.TextSecondary else TraderColors.GreenNeon,
+                                color = if (subGoal.isCompleted) colors.textSecondary else colors.success,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1096,12 +1655,12 @@ fun ChainSubGoalNode(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(TraderColors.SurfaceElevated)
+                                .background(colors.surfaceElevated)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ArrowUpward,
                                 contentDescription = "Выше",
-                                tint = if (canMoveUp) TraderColors.TextPrimary else TraderColors.TextMuted.copy(alpha = 0.4f),
+                                tint = if (canMoveUp) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1112,12 +1671,12 @@ fun ChainSubGoalNode(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(TraderColors.SurfaceElevated)
+                                .background(colors.surfaceElevated)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ArrowDownward,
                                 contentDescription = "Ниже",
-                                tint = if (canMoveDown) TraderColors.TextPrimary else TraderColors.TextMuted.copy(alpha = 0.4f),
+                                tint = if (canMoveDown) colors.textPrimary else colors.textMuted.copy(alpha = 0.4f),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1127,12 +1686,12 @@ fun ChainSubGoalNode(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(TraderColors.SurfaceElevated)
+                                .background(colors.surfaceElevated)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Edit,
                                 contentDescription = "Изменить",
-                                tint = TraderColors.TextPrimary,
+                                tint = colors.textPrimary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1142,12 +1701,12 @@ fun ChainSubGoalNode(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(TraderColors.SurfaceElevated)
+                                .background(colors.surfaceElevated)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Delete,
                                 contentDescription = "Удалить",
-                                tint = TraderColors.RedDanger,
+                                tint = colors.danger,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1163,8 +1722,9 @@ fun AddChainNodeButton(
     isLineGreen: Boolean,
     onClick: () -> Unit
 ) {
+    val colors = LocalAppPalette.current
     val lineColor by animateColorAsState(
-        targetValue = if (isLineGreen) TraderColors.GreenNeon else TraderColors.BorderDefault,
+        targetValue = if (isLineGreen) colors.success else colors.borderDefault,
         animationSpec = tween(280),
         label = "add_line"
     )
@@ -1182,7 +1742,7 @@ fun AddChainNodeButton(
                     strokeWidth = 2.dp.toPx()
                 )
                 drawLine(
-                    color = TraderColors.BorderDefault,
+                    color = colors.borderDefault,
                     start = Offset(lineX, centerY),
                     end = Offset(40.dp.toPx(), centerY),
                     strokeWidth = 2.dp.toPx()
@@ -1194,15 +1754,15 @@ fun AddChainNodeButton(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(TraderColors.GoldBg)
-                .border(1.5.dp, TraderColors.GoldAccent, CircleShape)
+                .background(colors.accentBg)
+                .border(1.5.dp, colors.accent, CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.Add,
                 contentDescription = "Добавить",
-                tint = TraderColors.GoldAccent,
+                tint = colors.accent,
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -1214,15 +1774,15 @@ fun AddChainNodeButton(
                 .weight(1f)
                 .height(48.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(TraderColors.SurfaceElevated)
-                .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(14.dp))
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.borderDefault, RoundedCornerShape(14.dp))
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "+ Добавить подцель в цепочку",
-                color = TraderColors.GoldAccent,
+                color = colors.accent,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -1236,25 +1796,26 @@ fun BackupDialog(
     onDismiss: () -> Unit,
     onRestore: (String) -> Boolean
 ) {
+    val colors = LocalAppPalette.current
     val context = LocalContext.current
     var importText by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = TraderColors.CardDark,
+        containerColor = colors.cardDark,
         title = {
             Text(
                 text = "Бэкап данных (JSON)",
-                color = TraderColors.TextPrimary,
+                color = colors.textPrimary,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Сохрани бэкап перед обновлением или переустановкой приложения — сюда входят все цели и оценки.",
-                    color = TraderColors.TextSecondary,
+                    text = "Сохрани бэкап перед обновлением или переустановкой — сюда входят цели, оценки и настройки.",
+                    color = colors.textSecondary,
                     fontSize = 12.sp
                 )
 
@@ -1265,8 +1826,8 @@ fun BackupDialog(
                         Toast.makeText(context, "Бэкап скопирован в буфер", Toast.LENGTH_SHORT).show()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = TraderColors.GoldAccent,
-                        contentColor = Color.Black
+                        containerColor = colors.accent,
+                        contentColor = colors.onAccent
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1276,7 +1837,7 @@ fun BackupDialog(
                     Text("Скопировать бэкап", fontWeight = FontWeight.Bold)
                 }
 
-                HorizontalDivider(color = TraderColors.BorderDefault, thickness = 1.dp)
+                HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
 
                 OutlinedTextField(
                     value = importText,
@@ -1305,10 +1866,10 @@ fun BackupDialog(
                             }
                         },
                         shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, TraderColors.BorderDefault),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderDefault),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Из буфера", color = TraderColors.TextSecondary, fontSize = 12.sp)
+                        Text("Из буфера", color = colors.textSecondary, fontSize = 12.sp)
                     }
 
                     Button(
@@ -1322,7 +1883,7 @@ fun BackupDialog(
                         },
                         enabled = importText.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = TraderColors.GreenNeon,
+                            containerColor = colors.success,
                             contentColor = Color.Black
                         ),
                         shape = RoundedCornerShape(10.dp),
@@ -1335,7 +1896,7 @@ fun BackupDialog(
                 if (errorMessage != null) {
                     Text(
                         text = errorMessage!!,
-                        color = TraderColors.RedDanger,
+                        color = colors.danger,
                         fontSize = 12.sp
                     )
                 }
@@ -1343,7 +1904,7 @@ fun BackupDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Закрыть", color = TraderColors.TextSecondary)
+                Text("Закрыть", color = colors.textSecondary)
             }
         }
     )
@@ -1351,6 +1912,7 @@ fun BackupDialog(
 
 @Composable
 fun TraderProgressBar(progress: Float, modifier: Modifier = Modifier) {
+    val colors = LocalAppPalette.current
     val animated by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 450),
@@ -1361,14 +1923,14 @@ fun TraderProgressBar(progress: Float, modifier: Modifier = Modifier) {
             .fillMaxWidth()
             .height(6.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(TraderColors.SurfaceElevated)
+            .background(colors.surfaceElevated)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(animated)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(3.dp))
-                .background(TraderColors.GreenNeon)
+                .background(colors.success)
         )
     }
 }
@@ -1383,14 +1945,15 @@ fun GoalDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, String) -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var title by remember { mutableStateOf(initialTitle) }
     var subtitle by remember { mutableStateOf(initialSubtitle) }
     var deadline by remember { mutableStateOf(initialDeadline) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = TraderColors.CardDark,
-        title = { Text(dialogTitle, color = TraderColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        containerColor = colors.cardDark,
+        title = { Text(dialogTitle, color = colors.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -1422,7 +1985,7 @@ fun GoalDialog(
         confirmButton = {
             Button(
                 onClick = { if (title.isNotBlank()) onConfirm(title.trim(), subtitle.trim(), deadline.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = TraderColors.GoldAccent, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(confirmText, fontWeight = FontWeight.Bold)
@@ -1430,7 +1993,7 @@ fun GoalDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена", color = TraderColors.TextSecondary)
+                Text("Отмена", color = colors.textSecondary)
             }
         }
     )
@@ -1445,13 +2008,14 @@ fun SubGoalDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String) -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var title by remember { mutableStateOf(initialTitle) }
     var guide by remember { mutableStateOf(initialGuide) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = TraderColors.CardDark,
-        title = { Text(dialogTitle, color = TraderColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        containerColor = colors.cardDark,
+        title = { Text(dialogTitle, color = colors.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -1476,7 +2040,7 @@ fun SubGoalDialog(
         confirmButton = {
             Button(
                 onClick = { if (title.isNotBlank()) onConfirm(title.trim(), guide.trim()) },
-                colors = ButtonDefaults.buttonColors(containerColor = TraderColors.GoldAccent, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(confirmText, fontWeight = FontWeight.Bold)
@@ -1484,21 +2048,24 @@ fun SubGoalDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена", color = TraderColors.TextSecondary)
+                Text("Отмена", color = colors.textSecondary)
             }
         }
     )
 }
 
 @Composable
-fun traderTextFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = TraderColors.GoldAccent,
-    unfocusedBorderColor = TraderColors.BorderDefault,
-    focusedLabelColor = TraderColors.GoldAccent,
-    unfocusedLabelColor = TraderColors.TextSecondary,
-    cursorColor = TraderColors.GoldAccent,
-    focusedTextColor = TraderColors.TextPrimary,
-    unfocusedTextColor = TraderColors.TextPrimary,
-    focusedContainerColor = TraderColors.BgDark,
-    unfocusedContainerColor = TraderColors.BgDark
-)
+fun traderTextFieldColors(): TextFieldColors {
+    val colors = LocalAppPalette.current
+    return OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = colors.accent,
+        unfocusedBorderColor = colors.borderDefault,
+        focusedLabelColor = colors.accent,
+        unfocusedLabelColor = colors.textSecondary,
+        cursorColor = colors.accent,
+        focusedTextColor = colors.textPrimary,
+        unfocusedTextColor = colors.textPrimary,
+        focusedContainerColor = colors.bgDark,
+        unfocusedContainerColor = colors.bgDark
+    )
+}

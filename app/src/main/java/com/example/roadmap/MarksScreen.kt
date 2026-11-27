@@ -43,6 +43,7 @@ fun MarksScreen(
     onUpdateSubject: (SubjectMark) -> Unit,
     onDeleteSubject: (SubjectMark) -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var showAddDialog by remember { mutableStateOf(false) }
     var editingSubject by remember { mutableStateOf<SubjectMark?>(null) }
     var subjectToDelete by remember { mutableStateOf<SubjectMark?>(null) }
@@ -92,13 +93,13 @@ fun MarksScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(TraderColors.SurfaceElevated)
-                            .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(14.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderDefault, RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
                         Text(
                             text = "ЖЕЛАЕМЫЙ БАЛЛ",
-                            color = TraderColors.GoldAccent,
+                            color = colors.accent,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -107,7 +108,7 @@ fun MarksScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (subjects.isEmpty()) "—" else String.format(Locale.US, "%.2f", animatedTargetAvg),
-                            color = TraderColors.TextPrimary,
+                            color = colors.textPrimary,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -116,7 +117,7 @@ fun MarksScreen(
 
                     val isOverallReached = subjectsWithGrades.isNotEmpty() && overallCurrentAvg + 1e-9 >= overallTargetAvg
                     val avgBorder by animateColorAsState(
-                        targetValue = if (isOverallReached) TraderColors.GreenNeon else TraderColors.BorderDefault,
+                        targetValue = if (isOverallReached) colors.success else colors.borderDefault,
                         animationSpec = tween(300),
                         label = "avg_border"
                     )
@@ -124,13 +125,13 @@ fun MarksScreen(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isOverallReached) TraderColors.GreenBg else TraderColors.SurfaceElevated)
+                            .background(if (isOverallReached) colors.successBg else colors.surfaceElevated)
                             .border(1.dp, avgBorder, RoundedCornerShape(14.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
                         Text(
                             text = "СРЕДНИЙ БАЛЛ",
-                            color = if (isOverallReached) TraderColors.GreenNeon else TraderColors.TextSecondary,
+                            color = if (isOverallReached) colors.success else colors.textSecondary,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -139,7 +140,7 @@ fun MarksScreen(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (subjectsWithGrades.isEmpty()) "—" else String.format(Locale.US, "%.2f", animatedCurrentAvg),
-                            color = if (isOverallReached) TraderColors.GreenNeon else TraderColors.TextPrimary,
+                            color = if (isOverallReached) colors.success else colors.textPrimary,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
@@ -158,7 +159,7 @@ fun MarksScreen(
                 ) {
                     Text(
                         text = "В цели: $reachedCount / ${subjects.size}",
-                        color = TraderColors.TextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
                     )
@@ -167,8 +168,8 @@ fun MarksScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(TraderColors.SurfaceElevated)
-                                .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(8.dp))
+                                .background(colors.surfaceElevated)
+                                .border(1.dp, colors.borderDefault, RoundedCornerShape(8.dp))
                                 .clickable {
                                     val modes = MarksSortMode.entries
                                     sortMode = modes[(modes.indexOf(sortMode) + 1) % modes.size]
@@ -179,13 +180,13 @@ fun MarksScreen(
                             Icon(
                                 imageVector = Icons.Default.Sort,
                                 contentDescription = "Сортировка",
-                                tint = TraderColors.GoldAccent,
+                                tint = colors.accent,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = sortMode.label,
-                                color = TraderColors.TextSecondary,
+                                color = colors.textSecondary,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold
@@ -195,7 +196,7 @@ fun MarksScreen(
                 }
             }
 
-            HorizontalDivider(color = TraderColors.BorderDefault, thickness = 1.dp)
+            HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
 
             if (subjects.isEmpty()) {
                 Box(
@@ -208,20 +209,20 @@ fun MarksScreen(
                         Icon(
                             imageVector = Icons.Default.School,
                             contentDescription = null,
-                            tint = TraderColors.TextMuted,
+                            tint = colors.textMuted,
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
                             text = "Предметы пока не добавлены",
-                            color = TraderColors.TextPrimary,
+                            color = colors.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = "Нажми «+», чтобы добавить предмет и цель по баллу",
-                            color = TraderColors.TextSecondary,
+                            color = colors.textSecondary,
                             fontSize = 13.sp
                         )
                     }
@@ -255,8 +256,8 @@ fun MarksScreen(
 
         FloatingActionButton(
             onClick = { showAddDialog = true },
-            containerColor = TraderColors.GoldAccent,
-            contentColor = Color.Black,
+            containerColor = colors.accent,
+            contentColor = colors.onAccent,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -299,22 +300,22 @@ fun MarksScreen(
     subjectToDelete?.let { subj ->
         AlertDialog(
             onDismissRequest = { subjectToDelete = null },
-            containerColor = TraderColors.CardDark,
-            title = { Text("Удалить предмет?", color = TraderColors.TextPrimary) },
+            containerColor = colors.cardDark,
+            title = { Text("Удалить предмет?", color = colors.textPrimary) },
             text = {
-                Text("Предмет «${subj.name}» и все его оценки будут удалены.", color = TraderColors.TextSecondary)
+                Text("Предмет «${subj.name}» и все его оценки будут удалены.", color = colors.textSecondary)
             },
             confirmButton = {
                 TextButton(onClick = {
                     onDeleteSubject(subj)
                     subjectToDelete = null
                 }) {
-                    Text("Удалить", color = TraderColors.RedDanger, fontWeight = FontWeight.Bold)
+                    Text("Удалить", color = colors.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { subjectToDelete = null }) {
-                    Text("Отмена", color = TraderColors.TextSecondary)
+                    Text("Отмена", color = colors.textSecondary)
                 }
             }
         )
@@ -329,13 +330,14 @@ fun SubjectMarkCard(
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
+    val colors = LocalAppPalette.current
     val borderColor by animateColorAsState(
-        targetValue = if (subject.isTargetReached) TraderColors.GreenNeon else TraderColors.BorderDefault,
+        targetValue = if (subject.isTargetReached) colors.success else colors.borderDefault,
         animationSpec = tween(300),
         label = "subj_border"
     )
     val cardBg by animateColorAsState(
-        targetValue = if (subject.isTargetReached) TraderColors.GreenBg else TraderColors.CardDark,
+        targetValue = if (subject.isTargetReached) colors.successBg else colors.cardDark,
         animationSpec = tween(300),
         label = "subj_bg"
     )
@@ -364,7 +366,7 @@ fun SubjectMarkCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = subject.name,
-                    color = TraderColors.TextPrimary,
+                    color = colors.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -376,14 +378,14 @@ fun SubjectMarkCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = if (subject.grades.isEmpty()) "0.00" else String.format(Locale.US, "%.2f", animatedAvg),
-                            color = if (subject.isTargetReached) TraderColors.GreenNeon else TraderColors.TextPrimary,
+                            color = if (subject.isTargetReached) colors.success else colors.textPrimary,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
                             text = " / цель ${String.format(Locale.US, "%.2f", subject.targetScore)}",
-                            color = TraderColors.GoldAccent,
+                            color = colors.accent,
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace
                         )
@@ -392,7 +394,7 @@ fun SubjectMarkCard(
                     if (subject.grades.isNotEmpty()) {
                         val delta = subject.deltaToTarget
                         val deltaSign = if (delta >= -1e-9) "+" else "−"
-                        val deltaColor = if (delta >= -1e-9) TraderColors.GreenNeon else TraderColors.RedDanger
+                        val deltaColor = if (delta >= -1e-9) colors.success else colors.danger
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -413,10 +415,10 @@ fun SubjectMarkCard(
 
             Row {
                 IconButton(onClick = onEditClick, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "Изменить", tint = TraderColors.TextSecondary, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.Edit, contentDescription = "Изменить", tint = colors.textSecondary, modifier = Modifier.size(17.dp))
                 }
                 IconButton(onClick = onDeleteClick, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = TraderColors.TextMuted, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = colors.textMuted, modifier = Modifier.size(17.dp))
                 }
             }
         }
@@ -425,7 +427,7 @@ fun SubjectMarkCard(
 
         Text(
             text = "ТЕКУЩИЕ ОЦЕНКИ (нажми, чтобы убрать)",
-            color = TraderColors.TextMuted,
+            color = colors.textMuted,
             fontSize = 10.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold
@@ -442,17 +444,17 @@ fun SubjectMarkCard(
             if (subject.grades.isEmpty()) {
                 Text(
                     text = "Нет оценок",
-                    color = TraderColors.TextMuted,
+                    color = colors.textMuted,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
             } else {
                 subject.grades.forEachIndexed { idx, grade ->
                     val gradeColor = when (grade) {
-                        5 -> TraderColors.GreenNeon
-                        4 -> TraderColors.GoldAccent
-                        3 -> Color(0xFFFF9800)
-                        else -> TraderColors.RedDanger
+                        5 -> colors.success
+                        4 -> colors.accent
+                        3 -> colors.warning
+                        else -> colors.danger
                     }
                     Box(
                         modifier = Modifier
@@ -484,7 +486,7 @@ fun SubjectMarkCard(
         ) {
             Text(
                 text = "ДОБАВИТЬ:",
-                color = TraderColors.TextMuted,
+                color = colors.textMuted,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold
@@ -493,14 +495,14 @@ fun SubjectMarkCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(TraderColors.SurfaceElevated)
-                        .border(1.dp, TraderColors.BorderDefault, RoundedCornerShape(8.dp))
+                        .background(colors.surfaceElevated)
+                        .border(1.dp, colors.borderDefault, RoundedCornerShape(8.dp))
                         .clickable { onAddGrade(g) }
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     Text(
                         text = "+$g",
-                        color = TraderColors.TextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
@@ -510,7 +512,7 @@ fun SubjectMarkCard(
         }
 
         Spacer(Modifier.height(12.dp))
-        HorizontalDivider(color = TraderColors.BorderDefault, thickness = 1.dp)
+        HorizontalDivider(color = colors.borderDefault, thickness = 1.dp)
         Spacer(Modifier.height(10.dp))
 
         if (subject.isTargetReached) {
@@ -519,7 +521,7 @@ fun SubjectMarkCard(
                     modifier = Modifier
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(TraderColors.GreenNeon),
+                        .background(colors.success),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Default.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(14.dp))
@@ -527,7 +529,7 @@ fun SubjectMarkCard(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "ЖЕЛАЕМЫЙ БАЛЛ ДОСТИГНУТ",
-                    color = TraderColors.GreenNeon,
+                    color = colors.success,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -537,7 +539,7 @@ fun SubjectMarkCard(
         } else if (plan.isImpossible) {
             Text(
                 text = "Точный балл 5.00 недостижим (есть оценки ниже 5)",
-                color = TraderColors.RedDanger,
+                color = colors.danger,
                 fontSize = 12.sp
             )
         } else {
@@ -550,7 +552,7 @@ fun SubjectMarkCard(
 
             Text(
                 text = summaryText,
-                color = TraderColors.GoldAccent,
+                color = colors.accent,
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
@@ -579,7 +581,7 @@ fun SubjectMarkCard(
                 if (overflow > 0) {
                     Text(
                         text = "+$overflow",
-                        color = TraderColors.TextSecondary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
@@ -593,7 +595,7 @@ fun SubjectMarkCard(
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = "ИЛИ ТОЛЬКО ЧЕТВЁРКАМИ (${foursOnlyCount}×4):",
-                    color = TraderColors.TextSecondary,
+                    color = colors.textSecondary,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold
@@ -618,7 +620,7 @@ fun SubjectMarkCard(
                     if (overflowFours > 0) {
                         Text(
                             text = "+$overflowFours",
-                            color = TraderColors.TextSecondary,
+                            color = colors.textSecondary,
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
@@ -637,21 +639,22 @@ fun NeededGradeButton(
     keyId: String,
     onClick: () -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var justPressed by remember(keyId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val bgColor by animateColorAsState(
-        targetValue = if (justPressed) TraderColors.GreenNeon else TraderColors.SurfaceElevated,
+        targetValue = if (justPressed) colors.success else colors.surfaceElevated,
         animationSpec = tween(160),
         label = "needed_bg"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (justPressed) TraderColors.GreenNeon else TraderColors.GreenNeon.copy(alpha = 0.55f),
+        targetValue = if (justPressed) colors.success else colors.success.copy(alpha = 0.55f),
         animationSpec = tween(160),
         label = "needed_border"
     )
     val textColor by animateColorAsState(
-        targetValue = if (justPressed) Color.Black else TraderColors.GreenNeon,
+        targetValue = if (justPressed) Color.Black else colors.success,
         animationSpec = tween(160),
         label = "needed_text"
     )
@@ -700,6 +703,7 @@ fun SubjectDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, Double, List<Int>) -> Unit
 ) {
+    val colors = LocalAppPalette.current
     var name by remember { mutableStateOf(initialName) }
     var targetText by remember { mutableStateOf(String.format(Locale.US, "%.2f", initialTarget)) }
     var gradesText by remember { mutableStateOf(initialGradesText) }
@@ -714,8 +718,8 @@ fun SubjectDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = TraderColors.CardDark,
-        title = { Text(dialogTitle, color = TraderColors.TextPrimary, fontWeight = FontWeight.Bold) },
+        containerColor = colors.cardDark,
+        title = { Text(dialogTitle, color = colors.textPrimary, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -748,14 +752,14 @@ fun SubjectDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) TraderColors.GoldAccent else TraderColors.SurfaceElevated)
+                                .background(if (isSelected) colors.accent else colors.surfaceElevated)
                                 .clickable { targetText = String.format(Locale.US, "%.2f", presetValue) }
                                 .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = presetLabel,
-                                color = if (isSelected) Color.Black else TraderColors.TextSecondary,
+                                color = if (isSelected) colors.onAccent else colors.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace
@@ -787,7 +791,7 @@ fun SubjectDialog(
                         onConfirm(cleanName, parsedTarget, parsedGrades)
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = TraderColors.GoldAccent, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text(confirmText, fontWeight = FontWeight.Bold)
@@ -795,7 +799,7 @@ fun SubjectDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Отмена", color = TraderColors.TextSecondary)
+                Text("Отмена", color = colors.textSecondary)
             }
         }
     )

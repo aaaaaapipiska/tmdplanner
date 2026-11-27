@@ -4,6 +4,19 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
+
+data class AppSettings(
+    val theme: AppThemePreset = AppThemePreset.GOLD_TERMINAL,
+    val splashEnabled: Boolean = true
+)
+
+data class BackupPayload(
+    val goals: List<Goal>,
+    val subjects: List<SubjectMark>,
+    val theme: AppThemePreset?,
+    val splashEnabled: Boolean?
+)
 
 class RoadmapStorage(private val context: Context) {
 
@@ -12,6 +25,12 @@ class RoadmapStorage(private val context: Context) {
 
     private val marksFile: File
         get() = File(context.filesDir, "marks_data.json")
+
+    private val settingsFile: File
+        get() = File(context.filesDir, "settings_data.json")
+
+    private val currencyFile: File
+        get() = File(context.filesDir, "currency_cache.json")
 
     fun saveGoals(goals: List<Goal>) {
         try {
@@ -45,16 +64,74 @@ class RoadmapStorage(private val context: Context) {
         }
     }
 
-    fun exportAllToJson(goals: List<Goal>, subjects: List<SubjectMark>): String {
+    fun saveSettings(settings: AppSettings) {
+        try {
+            val obj = JSONObject().apply {
+                put("themeId", settings.theme.id)
+                put("splashEnabled", settings.splashEnabled)
+            }
+            settingsFile.writeText(obj.toString(), Charsets.UTF_8)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadSettings(): AppSettings {
+        if (!settingsFile.exists()) return AppSettings()
+        return try {
+            val obj = JSONObject(settingsFile.readText(Charsets.UTF_8))
+            AppSettings(
+                theme = AppThemePreset.fromId(obj.optString("themeId")),
+                splashEnabled = obj.optBoolean("splashEnabled", true)
+            )
+        } catch (_: Exception) {
+            AppSettings()
+        }
+    }
+
+    fun saveCurrencyRates(rates: CurrencyRates) {
+        try {
+            val obj = JSONObject().apply {
+                put("usdToRub", rates.usdToRub)
+                put("eurToRub", rates.eurToRub)
+                put("updatedAt", rates.updatedAt)
+                put("source", rates.source)
+            }
+            currencyFile.writeText(obj.toString(), Charsets.UTF_8)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun loadCurrencyRates(): CurrencyRates {
+        if (!currencyFile.exists()) return CurrencyRates()
+        return try {
+            val obj = JSONObject(currencyFile.readText(Charsets.UTF_8))
+            CurrencyRates(
+                usdToRub = obj.optDouble("usdToRub", 98.5),
+                eurToRub = obj.optDouble("eurToRub", 104.5),
+                updatedAt = obj.optLong("updatedAt", 0L),
+                source = obj.optString("source", "Кэш")
+            )
+        } catch (_: Exception) {
+            CurrencyRates()
+        }
+    }
+
+    fun exportAllToJson(
+        goals: List<Goal>,
+        subjects: List<SubjectMark>,
+        settings: AppSettings
+    ): String {
         val root = JSONObject().apply {
-            put("version", 2)
+            put("version", 4)
+            put("themeId", settings.theme.id)
+            put("splashEnabled", settings.splashEnabled)
             put("goals", goalsToJsonArray(goals))
             put("subjects", subjectsToJsonArray(subjects))
         }
         return root.toString()
     }
 
-    fun importAllFromJson(rawJson: String): Pair<List<Goal>, List<SubjectMark>>? {
+    fun importAllFromJson(rawJson: String): BackupPayload? {
         return try {
             val trimmed = rawJson.trim()
             if (trimmed.isEmpty()) return null
@@ -63,7 +140,9 @@ class RoadmapStorage(private val context: Context) {
 
             val goals = root.optJSONArray("goals")?.let { parseGoalsArray(it) } ?: emptyList()
             val subjects = root.optJSONArray("subjects")?.let { parseSubjectsArray(it) } ?: emptyList()
-            Pair(goals, subjects)
+            val theme = if (root.has("themeId")) AppThemePreset.fromId(root.optString("themeId")) else null
+            val splash = if (root.has("splashEnabled")) root.optBoolean("splashEnabled", true) else null
+            BackupPayload(goals, subjects, theme, splash)
         } catch (_: Exception) {
             null
         }
@@ -103,7 +182,7 @@ class RoadmapStorage(private val context: Context) {
                 val subObj = subArray.getJSONObject(j)
                 subGoals.add(
                     SubGoal(
-                        id = subObj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                        id = subObj.optString("id").ifBlank { UUID.randomUUID().toString() },
                         title = subObj.optString("title"),
                         guide = subObj.optString("guide"),
                         isCompleted = subObj.optBoolean("isCompleted", false)
@@ -112,7 +191,7 @@ class RoadmapStorage(private val context: Context) {
             }
             result.add(
                 Goal(
-                    id = goalObj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                    id = goalObj.optString("id").ifBlank { UUID.randomUUID().toString() },
                     title = goalObj.optString("title"),
                     subtitle = goalObj.optString("subtitle"),
                     deadline = goalObj.optString("deadline", ""),
@@ -153,7 +232,7 @@ class RoadmapStorage(private val context: Context) {
             }
             result.add(
                 SubjectMark(
-                    id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                    id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                     name = obj.optString("name"),
                     targetScore = obj.optDouble("targetScore", 4.56).coerceIn(2.1, 5.0),
                     grades = grades
